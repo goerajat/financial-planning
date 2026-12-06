@@ -43,6 +43,8 @@ public class AggregatorConfig {
     private Map<String, String> persons = new HashMap<>();
     private Map<String, String> typeMap = new HashMap<>();
     private Map<String, AccountOverride> accounts = new HashMap<>();
+    /** Short names for the report, keyed on the aggregator's institution name. */
+    private Map<String, String> institutionNames = new HashMap<>();
 
     public static Path defaultPath() {
         return Path.of(System.getProperty("user.home"), ".financial-planning", "aggregator.json");
@@ -64,6 +66,7 @@ public class AggregatorConfig {
         if (cfg.persons == null) cfg.persons = new HashMap<>();
         if (cfg.typeMap == null) cfg.typeMap = new HashMap<>();
         if (cfg.accounts == null) cfg.accounts = new HashMap<>();
+        if (cfg.institutionNames == null) cfg.institutionNames = new HashMap<>();
         if (cfg.baseUrl == null || cfg.baseUrl.isBlank()) cfg.baseUrl = "http://127.0.0.1:8765";
         return cfg;
     }
@@ -107,6 +110,17 @@ public class AggregatorConfig {
 
     public Map<String, String> persons() {
         return persons;
+    }
+
+    /** The configured short name for an institution, else the name as given. */
+    public String institutionName(String name) {
+        if (name == null) return "";
+        String n = institutionNames.get(name);
+        return n == null || n.isBlank() ? name : n;
+    }
+
+    public void setInstitutionNames(Map<String, String> institutionNames) {
+        this.institutionNames = institutionNames;
     }
 
     public void setBaseUrl(String baseUrl) {

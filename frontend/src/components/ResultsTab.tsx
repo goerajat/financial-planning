@@ -23,7 +23,7 @@ interface Column {
 }
 
 interface ColumnGroup {
-  id: 'assets' | 'liabilities' | 'inflows' | 'outflows';
+  id: 'assets' | 'liabilities' | 'estate' | 'inflows' | 'outflows';
   label: string;
   period: string;
   totalLabel: string;
@@ -43,7 +43,8 @@ const isPhone = () => typeof window !== 'undefined' && window.matchMedia(PHONE_Q
  */
 function buildGroups(rows: YearSummary[]): ColumnGroup[] {
   const hasMortgage = rows.some(r => r.mortgageBalance > 0 || r.mortgagePayment > 0);
-  const hasOther = rows.some(r => r.realEstate + r.lifeInsuranceCash + r.lifeInsuranceBenefits > 0);
+  const hasOther = rows.some(r => r.realEstate + r.lifeInsuranceCash > 0);
+  const insured = insuredNames(rows);
   const hasHealth = rows.some(r => r.healthPremiums > 0);
   const hasIrmaa = rows.some(r => r.irmaaSurcharge > 0);
   const hasSocialSecurity = rows.some(r => r.totalSocialSecurity > 0);
@@ -54,7 +55,7 @@ function buildGroups(rows: YearSummary[]): ColumnGroup[] {
     { key: 'roth', label: 'Roth', value: r => r.rothAssets },
     { key: 'cash', label: 'Cash', value: r => r.cash },
   ];
-  if (hasOther) assets.push({ key: 'other', label: 'Other', value: r => r.realEstate + r.lifeInsuranceCash + r.lifeInsuranceBenefits });
+  if (hasOther) assets.push({ key: 'other', label: 'Other', value: r => r.realEstate + r.lifeInsuranceCash });
 
   const inflows: Column[] = [{ key: 'wages', label: 'Wages', value: r => r.totalIncome }];
   if (hasSocialSecurity) inflows.push({ key: 'socialSecurity', label: 'Social Security', value: r => r.totalSocialSecurity });
@@ -79,9 +80,22 @@ function buildGroups(rows: YearSummary[]): ColumnGroup[] {
     groups.push({ id: 'liabilities', label: 'Liabilities', period: 'end of year', totalLabel: 'Mortgage',
       columns: [{ key: 'mortgageBalance', label: 'Mortgage', value: r => r.mortgageBalance }] });
   }
+  if (insured.length > 0) {
+    const estate: Column[] = [];
+    for (const n of insured) estate.push({ key: `db-${n}`, label: `Cover on ${n}`, value: r => r.deathBenefit?.[n] ?? 0 });
+    estate.push({ key: 'estate', label: 'Estate for heirs', value: r => r.estateNetWorth ?? r.netWorth });
+    groups.push({ id: 'estate', label: 'Estate', period: 'if both die that year', totalLabel: 'Estate', columns: estate });
+  }
   groups.push({ id: 'inflows', label: 'Inflows', period: 'during the year', totalLabel: 'Total inflows', columns: inflows });
   groups.push({ id: 'outflows', label: 'Outflows', period: 'during the year', totalLabel: 'Total outflows', columns: outflows });
   return groups;
+}
+
+/** The people a policy insures, from the rows' death benefits. */
+export function insuredNames(rows: YearSummary[]): string[] {
+  const names: string[] = [];
+  for (const r of rows) for (const n of Object.keys(r.deathBenefit ?? {})) if (!names.includes(n)) names.push(n);
+  return names;
 }
 
 const groupTotal = (r: YearSummary, g: ColumnGroup) =>
@@ -98,6 +112,7 @@ const ResultsTab: React.FC = () => {
   const { pdfBlob, summary, isLoading, error, generatePdf } = usePlan();
   const [pdfUrl, setPdfUrl] = useState<string | null>(null);
   const [zoom, setZoom] = useState(100);
+  const [todaysDollars, setTodaysDollars] = useState(false);
   // A phone starts with the groups folded to their totals; a wide screen shows every column.
   const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set(isPhone() ? FOLDABLE_IDS : []));
 
@@ -135,7 +150,8 @@ const ResultsTab: React.FC = () => {
   const firstShortfall = rows.find(r => r.deficit > 0);
   const hasShortfall = firstShortfall !== undefined;
   const groups = buildGroups(rows);
-  const foldable = (g: ColumnGroup) => g.columns.length > 1;
+  // The estate group has no meaningful total, so it never folds.
+  const foldable = (g: ColumnGroup) => FOLDABLE_IDS.includes(g.id) && g.columns.length > 1;
   const isOpen = (g: ColumnGroup) => !foldable(g) || !collapsed.has(g.id);
   const hasOther = groups[0]?.columns.some(c => c.key === 'other');
   const hasLiabilities = groups.some(g => g.id === 'liabilities');
@@ -146,13 +162,18 @@ const ResultsTab: React.FC = () => {
         <h2>Financial Plan Results</h2>
         <div className="results-actions">
           <AskPlanButton />
-          <button onClick={generatePdf} disabled={isLoading}>
+          <label className="chart-dollars">
+            <input type="checkbox" checked={todaysDollars} onChange={e => setTodaysDollars(e.target.checked)} />
+            Charts in today's dollars
+          </label>
+          <button onClick={() => generatePdf({ todaysDollars })} disabled={isLoading}>
             {isLoading ? 'Generating...' : (pdfUrl ? 'Regenerate' : 'Generate Plan')}
           </button>
           {pdfUrl && (
             <>
               <a className="button-link" href={pdfUrl} target="_blank" rel="noopener noreferrer">Open PDF</a>
               <button type="button" onClick={handleDownload}>Download PDF</button>
+              <button type="button" onClick={() => generatePdf({ todaysDollars, rewriteSummary: true })} disabled={isLoading} title="Write the executive summary and chart notes again (one run of the claude CLI)">Rewrite summary</button>
               <div className="zoom-controls desktop-only" aria-label="PDF zoom">
                 <button type="button" onClick={handleZoomOut} aria-label="Zoom out">-</button>
                 <span>{zoom}%</span>
@@ -165,7 +186,7 @@ const ResultsTab: React.FC = () => {
 
       {error && <div className="error-message">{error}</div>}
 
-      {isLoading && <div className="loading">Running the projection...</div>}
+      {isLoading && <div className="loading">Running the projection and writing the summary. The first run for a plan takes a minute or two; later ones are quick.</div>}
 
       {!isLoading && rows.length === 0 && !pdfUrl && (
         <div className="empty-message">
@@ -240,6 +261,7 @@ const ResultsTab: React.FC = () => {
             Tap a group name to fold it to its total or open it again.{' '}
             <b>Net worth</b> is assets less the mortgage balance.
             {hasOther && <> <b>Other</b> is real estate and life insurance cash value.</>}
+            {groups.some(g => g.id === 'estate') && <> <b>Cover on</b> a person is the death benefit in force on their life; <b>Estate for heirs</b> is what they would inherit if both died that year: net worth less the cash value of those policies plus every death benefit, before any estate or income tax on the inheritance.</>}
             {' '}<b>Withdrawals</b> are what the plan draws from the accounts to cover the year.
             {hasLiabilities && <> <b>Mtg principal</b> includes extra repayments.</>}
           </p>

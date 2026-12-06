@@ -1,0 +1,139 @@
+.life-tab .life-section {
+  margin-top: 28px;
+}
+
+.life-tab .life-section h3 {
+  margin: 0 0 8px;
+}
+
+.life-tab .life-section h4 {
+  margin: 18px 0 8px;
+  color: var(--ink-2);
+  font-weight: 600;
+}
+
+.life-tab tr.row-selected td {
+  background: var(--accent-soft);
+}
+
+.life-tab .source-badge {
+  margin-left: 6px;
+}
+
+.life-tab .num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.life-tab .strong {
+  font-weight: 600;
+}
+
+.life-tab .link-button.danger {
+  color: var(--danger);
+}
+
+.life-forecast-list {
+  list-style: none;
+  margin: 0 0 16px;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+
+.life-forecast-list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 14px;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+}
+
+.life-forecast-list li.selected {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.life-forecast-list .life-active {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.85rem;
+  color: var(--ink-2);
+}
+
+.life-forecast-list .life-forecast-name {
+  font-weight: 600;
+}
+
+.life-forecast-list .row-actions {
+  margin-left: auto;
+}
+
+.life-paste .life-paste-text {
+  grid-column: 1 / -1;
+}
+
+.life-paste textarea {
+  width: 100%;
+  font: inherit;
+  font-size: 0.9rem;
+  padding: 8px 10px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius-sm);
+  resize: vertical;
+}
+
+.life-grid input[type="number"] {
+  width: 100%;
+  min-width: 7ch;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.life-survivor caption {
+  caption-side: bottom;
+  padding-top: 6px;
+  color: var(--ink-3);
+  font-size: 0.85rem;
+  text-align: left;
+}
+
+.life-assumptions {
+  margin: 0;
+  padding-left: 22px;
+  display: grid;
+  gap: 6px;
+  color: var(--ink-2);
+  font-size: 0.92rem;
+  line-height: 1.45;
+}
+
+@media (max-width: 640px) {
+  .life-forecast-list .row-actions {
+    margin-left: 0;
+    width: 100%;
+  }
+}
+
+/* The forecast list's text actions stay text on every pointer: the generic button fill does not apply. */
+.life-tab .life-forecast-list button[type="button"].link-button {
+  min-height: 44px;
+  padding: 0 4px;
+  background: none;
+  border: none;
+  color: var(--accent);
+  text-decoration: underline;
+  font-weight: inherit;
+}
+
+.life-tab .life-forecast-list button[type="button"].link-button.danger {
+  color: var(--danger);
+}
+
+.life-tab .life-forecast-list button[type="button"].life-forecast-name {
+  font-weight: 600;
+}

@@ -28,7 +28,7 @@ public class ExplainPromptTest {
     }
 
     private static YearlySummary year(int year, double income, double roth) {
-        return new YearlySummary(year, income, 100_000, 1_000_000, 2_000_000, roth, 50_000, 0, 0, 0, 0, Map.of());
+        return new YearlySummary(year, income, 100_000, 1_000_000, 2_000_000, roth, 50_000, 0, 0, 0, Map.of());
     }
 
     @Test

@@ -1,0 +1,874 @@
+/* Spending tab. Everything is scoped under .spending so the app's global
+   button[type] rules do not win over these classes. */
+
+.spending .sp-subnav {
+  display: flex;
+  gap: 4px;
+  margin: 0 0 18px;
+  padding: 4px;
+  background: var(--surface-2);
+  border-radius: var(--radius);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.spending .sp-subnav button {
+  flex: 0 0 auto;
+  min-height: 36px;
+  padding: 6px 14px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--ink-2);
+  font: inherit;
+  font-size: 14px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.spending .sp-subnav button.on {
+  background: var(--surface);
+  color: var(--accent);
+  font-weight: 600;
+  box-shadow: var(--shadow-1);
+}
+
+.spending .sp-subnav .sp-badge {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 0 7px;
+  border-radius: 999px;
+  background: var(--warn-soft);
+  color: var(--warn-ink);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 18px;
+}
+
+.spending .sp-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 16px;
+}
+
+.spending .sp-seg {
+  display: inline-flex;
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+}
+
+.spending .sp-seg button {
+  min-height: 34px;
+  padding: 4px 12px;
+  border: none;
+  border-right: 1px solid var(--line-2);
+  background: var(--surface);
+  color: var(--ink-2);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.spending .sp-seg button:last-child {
+  border-right: none;
+}
+
+.spending .sp-seg button.on {
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.spending .sp-toolbar input[type="date"],
+.spending .sp-toolbar input[type="search"],
+.spending .sp-toolbar select {
+  min-height: 34px;
+  padding: 4px 10px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius-sm);
+  font: inherit;
+  font-size: 13px;
+  color: var(--ink);
+  background: var(--surface);
+}
+
+.spending .sp-toolbar input[type="search"] {
+  min-width: 200px;
+}
+
+.spending .sp-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 34px;
+  font-size: 13px;
+  color: var(--ink-2);
+  cursor: pointer;
+}
+
+.spending .sp-check input {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+.spending .sp-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 30px;
+  padding: 2px 10px;
+  border: 1px solid var(--line-2);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.spending .sp-chip.on {
+  background: var(--ink);
+  border-color: var(--ink);
+  color: #fff;
+}
+
+.spending .sp-chip .x {
+  opacity: 0.6;
+}
+
+.spending .sp-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.spending .sp-tile {
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.spending .sp-tile .lab {
+  font-size: 12px;
+  color: var(--ink-2);
+}
+
+.spending .sp-tile .val {
+  margin-top: 2px;
+  font-size: 24px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.01em;
+}
+
+.spending .sp-tile .sub {
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--ink-3);
+}
+
+.spending .sp-tile .sub b {
+  font-weight: 600;
+  color: var(--danger);
+}
+
+.spending .sp-tile .sub b.down {
+  color: #0f7a4e;
+}
+
+.spending .sp-grid-2 {
+  display: grid;
+  grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr);
+  gap: 16px;
+}
+
+@media (max-width: 900px) {
+  .spending .sp-grid-2 {
+    grid-template-columns: 1fr;
+  }
+}
+
+.spending .sp-card {
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  min-width: 0;
+}
+
+.spending .sp-card h3 {
+  margin: 0 0 8px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.spending .sp-card h3 small {
+  margin-left: 6px;
+  font-weight: 400;
+  color: var(--ink-3);
+}
+
+.spending .sp-card + .sp-card {
+  margin-top: 16px;
+}
+
+.spending svg.sp-chart {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.spending .sp-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  margin-top: 8px;
+  font-size: 12px;
+  color: var(--ink-2);
+}
+
+.spending .sp-legend i {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  margin-right: 5px;
+  border-radius: 2px;
+  vertical-align: -1px;
+}
+
+.spending .sp-scroll {
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+.spending table.sp-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.spending table.sp-table th {
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-2);
+  white-space: nowrap;
+}
+
+.spending table.sp-table td {
+  padding: 7px 8px;
+  border-bottom: 1px solid var(--line);
+  vertical-align: top;
+}
+
+.spending table.sp-table tr:last-child td {
+  border-bottom: none;
+}
+
+.spending table.sp-table .num {
+  text-align: right;
+  white-space: nowrap;
+}
+
+.spending table.sp-table tr.clickable {
+  cursor: pointer;
+}
+
+@media (hover: hover) {
+  .spending table.sp-table tr.clickable:hover td {
+    background: var(--surface-2);
+  }
+}
+
+.spending table.sp-table tr.sel td {
+  background: var(--accent-soft);
+}
+
+.spending .sp-bar {
+  position: relative;
+  height: 6px;
+  margin-top: 5px;
+  border-radius: 3px;
+  background: var(--line);
+}
+
+.spending .sp-bar i {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  border-radius: 3px;
+}
+
+.spending .sp-swatch {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  margin-right: 7px;
+  border-radius: 2px;
+  vertical-align: 0;
+}
+
+.spending .sp-muted {
+  color: var(--ink-3);
+}
+
+.spending .sp-pos {
+  color: #0f7a4e;
+}
+
+.spending .sp-tag {
+  display: inline-block;
+  padding: 1px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--surface-2);
+  color: var(--ink-2);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.spending .sp-tag.xfer {
+  background: #efeefb;
+  border-color: transparent;
+  color: #4b3fb3;
+}
+
+.spending .sp-tag.ref {
+  background: #e7f6ef;
+  border-color: transparent;
+  color: #0f7a4e;
+}
+
+.spending .sp-tag.q {
+  background: var(--warn-soft);
+  border-color: transparent;
+  color: var(--warn-ink);
+}
+
+.spending .sp-tag.hand {
+  background: var(--warn-soft);
+  border-color: transparent;
+  color: var(--warn-ink);
+}
+
+.spending .sp-lines td.status {
+  min-width: 170px;
+  max-width: 260px;
+}
+
+.spending .sp-lines td.status .sp-tag + .sp-tag {
+  margin-left: 4px;
+}
+
+.spending .sp-lines td.status small {
+  display: block;
+  margin-top: 2px;
+  color: var(--ink-3);
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.spending .sp-tile.sel {
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+.spending .sp-reasons {
+  margin-top: -4px;
+}
+
+.spending .sp-lines td.desc {
+  max-width: 360px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.spending .sp-lines td:nth-child(3) {
+  white-space: nowrap;
+}
+
+.spending .sp-lines td.desc small {
+  display: block;
+  color: var(--ink-3);
+  font-size: 11px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.spending .sp-lines select,
+.spending .sp-review select,
+.spending .sp-review input[type="text"],
+.spending .sp-accounts input[type="text"] {
+  min-height: 30px;
+  padding: 2px 6px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius-sm);
+  font: inherit;
+  font-size: 13px;
+  color: var(--ink);
+  background: var(--surface);
+  max-width: 180px;
+}
+
+.spending .sp-btn {
+  min-height: 32px;
+  padding: 4px 12px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.spending .sp-btn.p {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+
+.spending .sp-btn.danger {
+  color: var(--danger);
+}
+
+.spending .sp-btn:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.spending .sp-btn.sm {
+  min-height: 28px;
+  padding: 2px 10px;
+  font-size: 12px;
+}
+
+.spending .sp-pair {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 28px minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: center;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.spending .sp-pair:last-child {
+  border-bottom: none;
+}
+
+.spending .sp-pair .side {
+  font-size: 13px;
+  min-width: 0;
+}
+
+.spending .sp-pair .side .a {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.spending .sp-pair .side .d {
+  color: var(--ink-2);
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.spending .sp-pair .link {
+  text-align: center;
+  color: var(--ink-3);
+  font-size: 18px;
+}
+
+.spending .sp-pair .conf {
+  font-size: 11px;
+  color: var(--ink-3);
+}
+
+.spending .sp-pair .btns {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+@media (max-width: 720px) {
+  .spending .sp-pair {
+    grid-template-columns: 1fr;
+  }
+
+  .spending .sp-pair .link {
+    display: none;
+  }
+
+  .spending .sp-pair .btns {
+    justify-content: flex-start;
+  }
+}
+
+.spending .sp-drop {
+  padding: 22px;
+  border: 1.5px dashed var(--line-2);
+  border-radius: var(--radius);
+  background: var(--surface-2);
+  text-align: center;
+  color: var(--ink-2);
+}
+
+.spending .sp-drop b {
+  color: var(--ink);
+}
+
+.spending .sp-drop .sp-btn {
+  margin: 10px 6px 0;
+}
+
+.spending .sp-drop.over {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.spending .sp-cov {
+  display: grid;
+  grid-template-columns: minmax(140px, 220px) 1fr;
+  gap: 6px 10px;
+  align-items: center;
+  font-size: 13px;
+}
+
+.spending .sp-cov .months {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+  gap: 2px;
+}
+
+.spending .sp-cov .m {
+  height: 12px;
+  border-radius: 2px;
+  background: var(--line);
+}
+
+.spending .sp-cov .m.has {
+  background: #1baf7a;
+}
+
+.spending .sp-cov .m.thin {
+  background: #9edfc4;
+}
+
+.spending .sp-cov .axis {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+  gap: 2px;
+  font-size: 10px;
+  color: var(--ink-3);
+  text-align: center;
+}
+
+.spending .sp-note {
+  margin: 10px 0 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--ink-3);
+}
+
+.spending .sp-error {
+  margin: 0 0 14px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--danger-soft);
+  color: var(--danger);
+  font-size: 13px;
+}
+
+.spending .sp-empty {
+  padding: 28px 16px;
+  text-align: center;
+  color: var(--ink-2);
+}
+
+.spending .sp-rail {
+  display: grid;
+  grid-template-columns: 220px minmax(0, 1fr);
+  gap: 18px;
+}
+
+.spending .sp-rail > div {
+  min-width: 0;
+}
+
+@media (max-width: 900px) {
+  .spending .sp-rail {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  /* The filter rail reads in two columns on a phone so the chart is not a screen away. */
+  .spending .sp-rail > div:first-child {
+    column-count: 2;
+    column-gap: 16px;
+  }
+
+  .spending .sp-rail h4 {
+    break-after: avoid;
+  }
+}
+
+.spending .sp-rail h4 {
+  margin: 14px 0 6px;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--ink-3);
+}
+
+.spending .sp-rail h4:first-child {
+  margin-top: 0;
+}
+
+.spending .sp-rail label.row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 0;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.spending .sp-rail label.row input {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+.spending .sp-rail label.row .count {
+  margin-left: auto;
+  font-size: 12px;
+  color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.spending .sp-rail .link {
+  background: none;
+  border: none;
+  padding: 2px 0;
+  color: var(--accent);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+/* ---- charts: hover card, average tick, legend dash ---- */
+
+.spending .sp-chart-wrap {
+  position: relative;
+}
+
+.spending .sp-hover {
+  position: absolute;
+  z-index: 5;
+  min-width: 200px;
+  max-width: 300px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  box-shadow: var(--shadow-2);
+  font-size: 12px;
+  color: var(--ink);
+  pointer-events: none;
+  transform: translate(14px, -50%);
+}
+
+.spending .sp-hover.flip {
+  transform: translate(calc(-100% - 14px), -50%);
+}
+
+.spending .sp-hover .t {
+  margin-bottom: 4px;
+  font-weight: 600;
+}
+
+.spending .sp-hover .r {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 1px 0;
+}
+
+.spending .sp-hover .r span:nth-of-type(1) {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ink-2);
+}
+
+.spending .sp-hover .r .v {
+  font-variant-numeric: tabular-nums;
+}
+
+.spending .sp-hover .r.b {
+  margin-top: 3px;
+  padding-top: 4px;
+  border-top: 1px solid var(--line);
+  font-weight: 600;
+}
+
+.spending .sp-hover .r.b span:nth-of-type(1) {
+  color: var(--ink);
+}
+
+.spending .sp-hover .r i {
+  flex: none;
+  width: 9px;
+  height: 9px;
+  border-radius: 2px;
+}
+
+.spending .sp-hover .r i.none {
+  width: 0;
+}
+
+.spending .sp-hover .n {
+  margin-top: 5px;
+  color: var(--warn-ink);
+  white-space: normal;
+}
+
+.spending .sp-legend i.dash {
+  width: 16px;
+  height: 0;
+  border-top: 2px dashed var(--ink);
+  border-radius: 0;
+  vertical-align: 3px;
+}
+
+.spending .sp-bar b {
+  position: absolute;
+  top: -3px;
+  width: 2px;
+  height: 12px;
+  margin-left: -1px;
+  border-radius: 1px;
+  background: var(--ink);
+}
+
+.spending .sp-cat-table td:first-child {
+  min-width: 220px;
+}
+
+@media (max-width: 640px) {
+  .spending .sp-cat-table td:first-child {
+    min-width: 130px;
+  }
+
+  .spending .sp-cat-table th:nth-child(3),
+  .spending .sp-cat-table td:nth-child(3) {
+    display: none;
+  }
+}
+
+.spending .sp-note.sp-warn {
+  margin: 0 0 14px;
+  padding: 8px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--warn-soft);
+  color: var(--warn-ink);
+}
+
+/* ---- By year: horizontal bars and the year table ---- */
+
+.spending .sp-hbars {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.spending .sp-hbars .sp-hbar[type='button'] {
+  display: grid;
+  grid-template-columns: minmax(130px, 200px) minmax(0, 1fr) 96px 56px;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 30px;
+  padding: 3px 6px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--ink);
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+
+@media (hover: hover) {
+  .spending .sp-hbars .sp-hbar[type='button']:hover {
+    background: var(--surface-2);
+  }
+}
+
+.spending .sp-hbar .name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.spending .sp-hbar .track {
+  position: relative;
+  height: 14px;
+}
+
+.spending .sp-hbar .track i {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  min-width: 2px;
+  border-radius: 0 4px 4px 0;
+  background: #257de0;
+}
+
+.spending .sp-hbar .amt,
+.spending .sp-hbar .pct {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.spending .sp-hbar .pct {
+  color: var(--ink-2);
+}
+
+@media (max-width: 640px) {
+  .spending .sp-hbars .sp-hbar[type='button'] {
+    grid-template-columns: minmax(0, 1fr) 80px 44px;
+    row-gap: 2px;
+  }
+
+  .spending .sp-hbar .track {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    height: 10px;
+  }
+}
+
+.spending table.sp-year-table th.cur,
+.spending table.sp-year-table td.cur {
+  background: var(--accent-soft);
+}

@@ -20,7 +20,7 @@ public class TaxCalculationStrategyStateByYearTest {
         Map<String, IndividualYearlySummary> individuals = new HashMap<>();
         individuals.put("John", individual);
 
-        return new YearlySummary(year, income, 50000, 500000, 200000, 100000, 50000, 0, 0, 0, 0, individuals);
+        return new YearlySummary(year, income, 50000, 500000, 200000, 100000, 50000, 0, 0, 0, individuals);
     }
 
     // ===== Constructor tests with statesByYear =====

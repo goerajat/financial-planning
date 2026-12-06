@@ -75,6 +75,10 @@ const PersonsTab: React.FC = () => {
   };
 
   const socialSecuritySummary = (p: Person) => {
+    if ((p.earnings?.length ?? 0) > 0) {
+      const age = p.socialSecurityClaimAge || defaultClaimAge(p.yearOfBirth);
+      return `From the earnings record (${p.earnings!.length} years; see the Social Security tab) · claims at ${age} (${claimAgeEffect(p.yearOfBirth, age)})`;
+    }
     const fra = p.socialSecurityFraMonthly || 0;
     if (fra <= 0) return null;
     const age = p.socialSecurityClaimAge || defaultClaimAge(p.yearOfBirth);
@@ -182,8 +186,10 @@ const PersonsTab: React.FC = () => {
           'Benefit at full retirement age',
           formData.socialSecurityFraMonthly,
           v => setFormData({ ...formData, socialSecurityFraMonthly: v }),
-          <>
-            The monthly figure on the SSA statement (ssa.gov/myaccount).
+          (formData.earnings?.length ?? 0) > 0 ? (
+            <>Not used: this person has an earnings record, and the benefit is worked out from it on the Social Security tab.</>
+          ) : <>
+            The monthly figure on the SSA statement (ssa.gov/myaccount), or load the earnings record on the Social Security tab.
             {hasYob ? ` Full retirement age for ${yob} is ${fullRetirementAgeLabel(yob)}.` : ''}
             {' '}Leave empty if this person has no work record; a spouse still gets half of the other's benefit.
           </>,

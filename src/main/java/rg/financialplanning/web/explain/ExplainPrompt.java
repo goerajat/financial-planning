@@ -30,7 +30,7 @@ public final class ExplainPrompt {
     static final int MAX_PRIOR = 6;
     static final int MAX_WORDS = 120;
 
-    private static final String RULEBOOK = loadRulebook();
+    static final String RULEBOOK = loadRulebook();
 
     private static final String[][] RATE_LABELS = {
             {"QUALIFIED", "retirement accounts"},
@@ -130,7 +130,7 @@ public final class ExplainPrompt {
             sb.append("- The ").append(label).append(": age ").append(firstYear - p.getYearOfBirth()).append(" in ")
               .append(firstYear).append(", claims Social Security at ")
               .append(p.getSocialSecurityClaimAge() > 0 ? "age " + p.getSocialSecurityClaimAge() : "full retirement age")
-              .append(p.getSocialSecurityFraMonthly() > 0 ? "" : " (no benefit record of their own)").append(".\n");
+              .append(p.hasOwnBenefit() ? "" : " (no benefit record of their own)").append(".\n");
         }
         sb.append("- ").append(persons.size() >= 2 ? "Married, one joint tax return." : "Single filer.").append('\n');
         String states = stateSpans(plan.getStatesByYear());
@@ -175,7 +175,7 @@ public final class ExplainPrompt {
               .append(k(y.nonQualifiedAssets())).append(',')
               .append(k(y.rothAssets())).append(',')
               .append(k(y.cash())).append(',')
-              .append(k(y.realEstate() + y.lifeInsuranceCash() + y.lifeInsuranceBenefits())).append(',')
+              .append(k(y.realEstate() + y.lifeInsuranceCash())).append(',')
               .append(k(y.mortgageBalance())).append(',')
               .append(k(y.totalIncome())).append(',')
               .append(k(y.totalSocialSecurity())).append(',')
@@ -196,7 +196,7 @@ public final class ExplainPrompt {
         return Long.toString(Math.round(v / 1000));
     }
 
-    private static String stateSpans(List<StateByYearDTO> states) {
+    public static String stateSpans(List<StateByYearDTO> states) {
         if (states == null || states.isEmpty()) return "";
         List<String> parts = new ArrayList<>();
         for (StateByYearDTO s : states) {
@@ -205,7 +205,7 @@ public final class ExplainPrompt {
         return String.join("; ", parts);
     }
 
-    private static String rateLine(Map<String, Double> rates) {
+    static String rateLine(Map<String, Double> rates) {
         if (rates == null) return "";
         List<String> parts = new ArrayList<>();
         for (String[] r : RATE_LABELS) {

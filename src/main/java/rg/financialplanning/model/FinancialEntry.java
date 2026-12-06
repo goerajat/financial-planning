@@ -12,7 +12,10 @@ public record FinancialEntry(
     int value,
     int startYear,
     int endYear,
-    double annualPayment
+    double annualPayment,
+    String source,
+    /** ISO date the balance was read from the aggregator; null for a hand-entered row. */
+    String asOf
 ) {
     public FinancialEntry {
         if (startYear > endYear) {
@@ -27,7 +30,17 @@ public record FinancialEntry(
     }
 
     public FinancialEntry(String name, ItemType item, String description, int value, int startYear, int endYear) {
-        this(name, item, description, value, startYear, endYear, 0);
+        this(name, item, description, value, startYear, endYear, 0, null, null);
+    }
+
+    public FinancialEntry(String name, ItemType item, String description, int value, int startYear, int endYear,
+                          double annualPayment) {
+        this(name, item, description, value, startYear, endYear, annualPayment, null, null);
+    }
+
+    public FinancialEntry(String name, ItemType item, String description, int value, int startYear, int endYear,
+                          double annualPayment, String source) {
+        this(name, item, description, value, startYear, endYear, annualPayment, source, null);
     }
 
     public boolean isActiveInYear(int year) {

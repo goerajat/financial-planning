@@ -176,7 +176,9 @@ public class PlanExplainServiceTest {
         runner.fail = false;
         ExplainThreadDTO retry = svc.ask(plan(), "Why do taxes fall?");
         assertTrue(retry.running());
+        ExplainThreadDTO answered = awaitIdle(svc, t.planHash());
         assertEquals(2, runner.starts.get());
+        assertEquals("DONE", last(answered).status());
     }
 
     @Test

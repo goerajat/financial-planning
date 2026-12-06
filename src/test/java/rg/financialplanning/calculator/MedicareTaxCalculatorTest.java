@@ -149,7 +149,7 @@ public class MedicareTaxCalculatorTest {
         individuals.put("John", individual);
 
         YearlySummary summary = new YearlySummary(2024, 100000, 50000,
-                0, 0, 0, 0, 0, 0, 0, 0, individuals);
+                0, 0, 0, 0, 0, 0, 0, individuals);
 
         double expected = 100000 * 0.0145; // Employee rate, below additional Medicare threshold
         assertEquals(expected, calculator.calculateTax(summary, FilingStatus.MARRIED_FILING_JOINTLY), 0.01);
@@ -165,7 +165,7 @@ public class MedicareTaxCalculatorTest {
         individuals.put("Jane", individual);
 
         YearlySummary summary = new YearlySummary(2024, 100000, 50000,
-                0, 0, 0, 0, 0, 0, 0, 0, individuals);
+                0, 0, 0, 0, 0, 0, 0, individuals);
 
         double expected = 100000 * 0.029; // Self-employed rate, below additional Medicare threshold
         assertEquals(expected, calculator.calculateTax(summary, FilingStatus.MARRIED_FILING_JOINTLY), 0.01);
@@ -186,7 +186,7 @@ public class MedicareTaxCalculatorTest {
         individuals.put("Jane", janeSummary);
 
         YearlySummary summary = new YearlySummary(2024, 180000, 70000,
-                0, 0, 0, 0, 0, 0, 0, 0, individuals);
+                0, 0, 0, 0, 0, 0, 0, individuals);
 
         double johnTax = 100000 * 0.0145;  // Employee rate
         double janeTax = 80000 * 0.029;    // Self-employed rate
@@ -206,7 +206,7 @@ public class MedicareTaxCalculatorTest {
         individuals.put("John", individual);
 
         YearlySummary summary = new YearlySummary(2024, 300000, 50000,
-                0, 0, 0, 0, 0, 0, 0, 0, individuals);
+                0, 0, 0, 0, 0, 0, 0, individuals);
 
         double baseMedicare = 300000 * 0.0145; // Employee rate
         double additionalMedicare = (300000 - 250000) * 0.009; // $50k above MFJ threshold
@@ -223,7 +223,7 @@ public class MedicareTaxCalculatorTest {
     @Test
     public void testCalculateOrdinaryIncome() {
         YearlySummary summary = new YearlySummary(2024, 100000, 50000,
-                0, 0, 0, 0, 0, 0, 0, 0, null);
+                0, 0, 0, 0, 0, 0, 0, null);
 
         assertEquals(100000, calculator.calculateOrdinaryIncome(summary), 0.01);
     }

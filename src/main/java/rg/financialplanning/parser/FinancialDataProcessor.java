@@ -2,8 +2,16 @@ package rg.financialplanning.parser;
 
 import rg.financialplanning.calculator.MedicarePremiumCalculator;
 import rg.financialplanning.calculator.MortgageCalculator;
+import rg.financialplanning.calculator.LongTermCapitalGainsCalculator;
+import rg.financialplanning.calculator.NJStateTaxCalculator;
+import rg.financialplanning.calculator.NYStateTaxCalculator;
+import rg.financialplanning.calculator.StateTaxCalculatorFactory;
+import rg.financialplanning.calculator.TaxCalculator;
+import rg.financialplanning.model.HomeMove;
+import rg.financialplanning.model.State;
 import rg.financialplanning.calculator.SocialSecurityCalculator;
 import rg.financialplanning.model.FilingStatus;
+import rg.financialplanning.life.LifePolicy;
 import rg.financialplanning.model.FinancialEntry;
 import rg.financialplanning.model.IndividualYearlySummary;
 import rg.financialplanning.model.ItemType;
@@ -19,6 +27,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -34,6 +43,8 @@ public class FinancialDataProcessor {
     private int latestEndYear;
     private TaxOptimizationStrategy taxOptimizationStrategy;
     private boolean validationEnabled;
+    private List<HomeMove> homeMoves = List.of();
+    private List<LifePolicy> lifePolicies = List.of();
 
     public FinancialDataProcessor() {
         this.entries = new ArrayList<>();
@@ -48,6 +59,26 @@ public class FinancialDataProcessor {
      *
      * @param strategy the tax optimization strategy to use
      */
+    /** Changes of home in a scenario; each is applied in its year, before the strategies run. */
+    /** The household's life policies: a whole-life policy with an illustration supplies its own cash value by year. */
+    public void setLifePolicies(List<LifePolicy> policies) {
+        this.lifePolicies = policies == null ? List.of() : List.copyOf(policies);
+    }
+
+    public List<LifePolicy> getLifePolicies() {
+        return lifePolicies;
+    }
+
+    /** True when an aggregator entry's account is the policy a forecast already prices. */
+    private boolean supersededByForecast(FinancialEntry entry) {
+        for (LifePolicy p : lifePolicies) if (p.supersedes(entry.source())) return true;
+        return false;
+    }
+
+    public void setHomeMoves(List<HomeMove> homeMoves) {
+        this.homeMoves = homeMoves == null ? List.of() : List.copyOf(homeMoves);
+    }
+
     public void setTaxOptimizationStrategy(TaxOptimizationStrategy strategy) {
         this.taxOptimizationStrategy = strategy;
     }
@@ -204,6 +235,8 @@ public class FinancialDataProcessor {
 
         int arrayLength = latestEndYear - earliestStartYear + 1;
         YearlySummary[] summaries = new YearlySummary[arrayLength];
+        // Cash value held in entries (policies without an illustration), compounding at the rate year over year.
+        double entryLifeCash = 0;
 
         for (int i = 0; i < arrayLength; i++) {
             int year = earliestStartYear + i;
@@ -215,7 +248,6 @@ public class FinancialDataProcessor {
             double totalSocialSecurity = 0;
             double rothContributions = 0;
             double qualifiedContributions = 0;
-            double lifeInsuranceContributions = 0;
             double oneOffProceeds = 0;
             Map<String, Double> incomeByName = new HashMap<>();
             Map<String, Double> socialSecurityByName = new HashMap<>();
@@ -247,7 +279,6 @@ public class FinancialDataProcessor {
                             qualifiedContributions += calculatedValue;
                             qualifiedContributionsByName.merge(name, calculatedValue, Double::sum);
                         }
-                        case LIFE_INSURANCE_CONTRIBUTION -> lifeInsuranceContributions += calculatedValue;
                         case ONE_OFF_PROCEEDS -> {
                             oneOffProceeds += calculatedValue;
                             oneOffProceedsByName.merge(name, calculatedValue, Double::sum);
@@ -256,6 +287,16 @@ public class FinancialDataProcessor {
                     }
                 }
             }
+
+            // A home move can change living expenses, or add a rent, from its year on.
+            for (HomeMove move : homeMoves) {
+                if (year < move.year()) continue;
+                double inflation = Math.pow(1 + percentageRates.getOrDefault(ItemType.EXPENSE, 0.0) / 100.0,
+                        year - earliestStartYear);
+                totalExpenses += move.expenseChangeYearly() * inflation;
+                if (move.rents()) totalExpenses += move.rentYearly() * inflation;
+            }
+            totalExpenses = Math.max(0, totalExpenses);
 
             // Social Security from each person's benefit at full retirement age and claiming age,
             // quoted in first-year dollars and grown by COLA from the plan's first year.
@@ -286,12 +327,7 @@ public class FinancialDataProcessor {
                     percentageRates.getOrDefault(ItemType.CASH, 0.0));
             double realEstate = applyPercentageIncrease(previousSummary != null ? previousSummary.realEstate() : 0,
                     percentageRates.getOrDefault(ItemType.REAL_ESTATE, 0.0));
-            double lifeInsuranceBenefits = applyPercentageIncrease(previousSummary != null ? previousSummary.lifeInsuranceBenefits() : 0,
-                    percentageRates.getOrDefault(ItemType.LIFE_INSURANCE_BENEFIT, 0.0));
-            // Add life insurance contributions to the balance
-            lifeInsuranceBenefits += lifeInsuranceContributions;
-            double lifeInsuranceCash = applyPercentageIncrease(previousSummary != null ? previousSummary.lifeInsuranceCash() : 0,
-                    percentageRates.getOrDefault(ItemType.LIFE_INSURANCE_CASH, 0.0));
+            entryLifeCash = applyPercentageIncrease(entryLifeCash, percentageRates.getOrDefault(ItemType.LIFE_INSURANCE_CASH, 0.0));
 
             // Build individual summaries by carrying forward from previous year and applying percentage increases
             Map<String, IndividualYearlySummary> individualSummaries = new HashMap<>();
@@ -349,11 +385,24 @@ public class FinancialDataProcessor {
                         }
                         case CASH -> cash += baseValue;
                         case REAL_ESTATE -> realEstate += baseValue;
-                        case LIFE_INSURANCE_BENEFIT -> lifeInsuranceBenefits += baseValue;
-                        case LIFE_INSURANCE_CASH -> lifeInsuranceCash += baseValue;
+                        case LIFE_INSURANCE_CASH -> {
+                            if (!supersededByForecast(entry)) entryLifeCash += baseValue;
+                        }
                         default -> { /* Income/Expense/Social Security handled above */ }
                     }
                 }
+            }
+
+            // Policies with an illustration carry their own cash value by year; the rest of the cash value grows at the rate.
+            double lifeInsuranceCash = entryLifeCash;
+            Map<String, Double> deathBenefitByName = new LinkedHashMap<>();
+            Map<String, Double> insuredCashByName = new LinkedHashMap<>();
+            for (LifePolicy policy : lifePolicies) {
+                double cashValue = policy.cashValue(year);
+                lifeInsuranceCash += cashValue;
+                boolean hasWages = incomeByName.getOrDefault(policy.personName(), 0.0) > 0;
+                deathBenefitByName.merge(policy.personName(), policy.deathBenefit(year, hasWages), Double::sum);
+                insuredCashByName.merge(policy.personName(), cashValue, Double::sum);
             }
 
             // Step 3: Collect all unique names (from previous year + current year entries)
@@ -411,8 +460,10 @@ public class FinancialDataProcessor {
             double mortgageRepayment = 0;
             MortgageCalculator mortgageCalculator = new MortgageCalculator();
 
+            boolean mortgagePaidOffByMove = homeMoves.stream().anyMatch(m -> m.sellHome() && m.year() <= year);
             double extraScheduled = 0;
             for (FinancialEntry entry : entries) {
+                if (mortgagePaidOffByMove) break;
                 if (entry.item() == ItemType.MORTGAGE_REPAYMENT && entry.isActiveInYear(year)) {
                     extraScheduled += entry.getValueForYear(year,
                             percentageRates.getOrDefault(ItemType.MORTGAGE_REPAYMENT, 0.0));
@@ -420,6 +471,7 @@ public class FinancialDataProcessor {
             }
 
             for (FinancialEntry entry : entries) {
+                if (mortgagePaidOffByMove) break;
                 if (entry.item() == ItemType.MORTGAGE && entry.isActiveInYear(year)) {
                     double interestRate = percentageRates.getOrDefault(ItemType.MORTGAGE, 0.0);
 
@@ -448,9 +500,21 @@ public class FinancialDataProcessor {
                 }
             }
 
+            List<String> moveNotes = new ArrayList<>();
+            for (HomeMove move : homeMoves) {
+                if (move.year() != year || !move.sellHome()) continue;
+                HomeMoveResult r = applyHomeMove(move, year, realEstate, previousSummary, totalIncome,
+                        percentageRates, personsByName);
+                realEstate = r.realEstate();
+                cash += r.cashAdded();
+                oneOffProceeds += r.proceedsAdded();
+                moveNotes.add(r.note());
+            }
+
             summaries[i] = new YearlySummary(year, totalIncome, totalExpenses,
                     qualifiedAssets, nonQualifiedAssets, rothAssets, cash, realEstate,
-                    lifeInsuranceBenefits, totalSocialSecurity, rothContributions, individualSummaries);
+                    totalSocialSecurity, rothContributions, individualSummaries);
+            for (String note : moveNotes) summaries[i].addNote(note);
 
             // Set mortgage payment, repayment, and balance
             summaries[i].setMortgagePayment(mortgagePayment);
@@ -459,6 +523,7 @@ public class FinancialDataProcessor {
             summaries[i].setMortgageBalance(mortgageBalance);
             summaries[i].setMortgageRepayment(mortgageRepayment);
             summaries[i].setLifeInsuranceCash(lifeInsuranceCash);
+            summaries[i].setLifeInsurance(deathBenefitByName, insuredCashByName);
 
             // Set one-off proceeds
             summaries[i].setOneOffProceeds(oneOffProceeds);
@@ -503,6 +568,92 @@ public class FinancialDataProcessor {
         }
 
         return summaries;
+    }
+
+    private record HomeMoveResult(double realEstate, double cashAdded, double proceedsAdded, String note) {}
+
+    /**
+     * Sells the home at its value grown to this year, pays off last year's mortgage
+     * balance and the selling costs, taxes the gain beyond the exclusion, buys the new
+     * home at today's price grown to this year, and sends what is left where the move
+     * says. A purchase the sale cannot cover becomes a draw on the accounts.
+     */
+    private HomeMoveResult applyHomeMove(HomeMove move, int year, double realEstate, YearlySummary previous,
+                                         double wages, Map<ItemType, Double> rates, Map<String, Person> persons) {
+        double reRate = rates.getOrDefault(ItemType.REAL_ESTATE, 0.0);
+        double sold = 0;
+        for (FinancialEntry e : entries) {
+            if (e.item() != ItemType.REAL_ESTATE || e.startYear() > year) continue;
+            if (move.soldEntryDescription() != null && !move.soldEntryDescription().isBlank()
+                    && !move.soldEntryDescription().trim().equalsIgnoreCase(String.valueOf(e.description()).trim())) continue;
+            sold += e.value() * Math.pow(1 + reRate / 100.0, year - e.startYear());
+        }
+        sold = Math.min(sold, realEstate);
+        double sellingCosts = sold * move.sellingCostPct() / 100.0;
+        double payoff = previous != null ? previous.mortgageBalance() : 0;
+        if (previous == null) {
+            for (FinancialEntry e : entries) if (e.item() == ItemType.MORTGAGE && e.isActiveInYear(year)) payoff += e.value();
+        }
+        int household = persons == null ? 1 : Math.max(1, persons.size());
+        double exclusion = household >= 2 ? HomeMove.EXCLUSION_JOINT : HomeMove.EXCLUSION_SINGLE;
+        double taxableGain = Math.max(0, sold - sellingCosts - move.costBasis() - exclusion);
+        double tax = 0;
+        if (taxableGain > 0) {
+            tax = taxableGain * new LongTermCapitalGainsCalculator().getCapitalGainsRate();
+            tax += stateTaxOnGain(move.saleState(), wages, taxableGain, household >= 2
+                    ? FilingStatus.MARRIED_FILING_JOINTLY : FilingStatus.SINGLE);
+        }
+        double newHome = move.newHomePriceToday() * Math.pow(1 + reRate / 100.0, year - earliestStartYear);
+        double net = sold - sellingCosts - payoff - tax - newHome;
+        double realEstateAfter = Math.max(0, realEstate - sold) + newHome;
+
+        StringBuilder note = new StringBuilder();
+        note.append("Home sold for ").append(money(sold)).append(": ").append(money(sellingCosts)).append(" selling costs");
+        if (payoff > 0) note.append(", ").append(money(payoff)).append(" mortgage paid off");
+        note.append(tax > 0 ? ", " + money(tax) + " tax on the gain beyond the " + money(exclusion) + " exclusion"
+                : ", no tax after the " + money(exclusion) + " exclusion");
+        if (move.rents()) {
+            note.append("; renting from now at ").append(money(move.rentYearly())).append(" a year in today's dollars");
+        } else {
+            note.append("; new home bought for ").append(money(newHome));
+        }
+        double cashAdded = 0, proceedsAdded = 0;
+        if (net >= 0) {
+            if (move.excessTo() == HomeMove.Destination.CASH) {
+                cashAdded = net;
+                note.append("; ").append(money(net)).append(" kept as cash.");
+            } else {
+                proceedsAdded = net;
+                note.append("; ").append(money(net)).append(" invested in the taxable accounts.");
+            }
+        } else {
+            proceedsAdded = net;
+            note.append("; ").append(money(-net)).append(" drawn from the accounts to complete the purchase.");
+        }
+        if (move.expenseChangeYearly() != 0) {
+            note.append(" Living expenses ").append(move.expenseChangeYearly() < 0 ? "fall" : "rise").append(" by ")
+                .append(money(Math.abs(move.expenseChangeYearly()))).append(" a year from now.");
+        }
+        return new HomeMoveResult(realEstateAfter, cashAdded, proceedsAdded, note.toString());
+    }
+
+    /** The state's extra tax when the gain is stacked on the year's wages; nothing in a no-tax state. */
+    private static double stateTaxOnGain(State state, double wages, double gain, FilingStatus filing) {
+        if (state == null) return 0;
+        TaxCalculator calc = StateTaxCalculatorFactory.createCalculator(state);
+        if (calc instanceof NJStateTaxCalculator nj) {
+            return nj.calculateTax(wages + gain, filing) - nj.calculateTax(wages, filing);
+        }
+        if (calc instanceof NYStateTaxCalculator ny) {
+            return ny.calculateTax(wages + gain, filing) - ny.calculateTax(wages, filing);
+        }
+        return 0;
+    }
+
+    private static String money(double v) {
+        double a = Math.abs(v);
+        if (a >= 1_000_000) return String.format(java.util.Locale.US, "$%.1fM", a / 1_000_000);
+        return String.format(java.util.Locale.US, "$%dk", Math.round(a / 1000));
     }
 
     private double applyPercentageIncrease(double value, double percentageRate) {
@@ -616,7 +767,6 @@ public class FinancialDataProcessor {
      * - Total Roth Assets, {Person Name} Roth Assets (for each individual)
      * - Total Cash
      * - Total Real Estate
-     * - Total Life Insurance Benefits
      *
      * @param summaries the array of yearly summaries to export
      * @param filePath the path to write the CSV file
@@ -778,7 +928,6 @@ public class FinancialDataProcessor {
 
             writeTotalRow(writer, "Total Cash", summaries, YearlySummary::cash);
             writeTotalRow(writer, "Total Real Estate", summaries, YearlySummary::realEstate);
-            writeTotalRow(writer, "Total Life Insurance Benefits", summaries, YearlySummary::lifeInsuranceBenefits);
             writeTotalRow(writer, "Total Life Insurance Cash Value", summaries, YearlySummary::lifeInsuranceCash);
 
             writeTotalRow(writer, "TOTAL ASSETS", summaries, YearlySummary::totalAssets);

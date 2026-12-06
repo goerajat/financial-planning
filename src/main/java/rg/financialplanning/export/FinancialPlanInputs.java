@@ -1,5 +1,6 @@
 package rg.financialplanning.export;
 
+import rg.financialplanning.life.LifePolicy;
 import rg.financialplanning.model.FinancialEntry;
 import rg.financialplanning.model.ItemType;
 import rg.financialplanning.model.Person;
@@ -14,11 +15,17 @@ import java.util.Map;
 public record FinancialPlanInputs(
     List<FinancialEntry> entries,
     List<Person> persons,
-    Map<ItemType, Double> percentageRates
+    Map<ItemType, Double> percentageRates,
+    List<LifePolicy> lifePolicies
 ) {
     public FinancialPlanInputs {
         entries = entries != null ? List.copyOf(entries) : List.of();
         persons = persons != null ? List.copyOf(persons) : List.of();
         percentageRates = percentageRates != null ? Map.copyOf(percentageRates) : Map.of();
+        lifePolicies = lifePolicies != null ? List.copyOf(lifePolicies) : List.of();
+    }
+
+    public FinancialPlanInputs(List<FinancialEntry> entries, List<Person> persons, Map<ItemType, Double> percentageRates) {
+        this(entries, persons, percentageRates, List.of());
     }
 }

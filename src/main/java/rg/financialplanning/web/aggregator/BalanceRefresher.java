@@ -62,7 +62,7 @@ public class BalanceRefresher {
         List<FinancialEntryDTO> imported = new ArrayList<>();
 
         for (AggregatorBalance b : balances) {
-            String label = (b.institutionShortName() + " " + (b.accountName() == null ? "" : b.accountName())).trim();
+            String label = label(cfg.institutionName(b.institutionShortName()), b.accountName());
             AggregatorConfig.AccountOverride ov = cfg.accountOverride(b.accountId());
             if (ov != null && Boolean.TRUE.equals(ov.skip)) {
                 report.skipped.add(new RefreshReportDTO.SkippedRow(label, "skipped by config"));
@@ -126,10 +126,9 @@ public class BalanceRefresher {
 
             double share = projected / persons.size();
             for (String person : persons) {
-                FinancialEntryDTO e = new FinancialEntryDTO(person, itemType,
-                        label + " (as of " + capturedDate + ")",
-                        (int) Math.round(share), year, endYear);
+                FinancialEntryDTO e = new FinancialEntryDTO(person, itemType, label, (int) Math.round(share), year, endYear);
                 e.setSource(AggregatorConfig.SOURCE_PREFIX + b.accountId());
+                e.setAsOf(capturedDate.toString());
                 e.setId(++maxId);
                 imported.add(e);
 
@@ -157,6 +156,21 @@ public class BalanceRefresher {
         entries.addAll(imported);
         FinancialPlanDTO out = new FinancialPlanDTO(plan.getPersons(), entries, plan.getRates(), plan.getStatesByYear());
         return new RefreshBalancesResponseDTO(out, report);
+    }
+
+    /**
+     * The institution and the account's kind, nothing else: the aggregator's account names end in a masked number
+     * ("Checking ...2540", "Brokerage -4633 ...4633", "Complife - xxxx6653 ...7916") and sometimes repeat the
+     * institution, and the capture date has its own column.
+     */
+    static String label(String institution, String accountName) {
+        String inst = institution == null ? "" : institution.trim();
+        String acct = accountName == null ? "" : accountName.trim();
+        acct = acct.replaceAll("\\s+\\.\\.\\.\\S*$", "");
+        acct = acct.replaceAll("\\s+-\\s*[xX]*\\d{2,}$", "");
+        if (!inst.isEmpty() && acct.regionMatches(true, 0, inst, 0, inst.length())) acct = acct.substring(inst.length()).trim();
+        if (!acct.isEmpty()) acct = Character.toUpperCase(acct.charAt(0)) + acct.substring(1);
+        return (inst + " " + acct).trim();
     }
 
     public static boolean isAggregatorRow(FinancialEntryDTO e) {

@@ -83,7 +83,6 @@ const IntroTab: React.FC = () => {
             <ul>
               <li><strong>Qualified Contribution</strong> - Annual 401(k)/IRA contributions</li>
               <li><strong>Roth Contribution</strong> - Annual Roth IRA contributions</li>
-              <li><strong>Life Insurance Premium</strong> - Insurance policy payments</li>
             </ul>
           </div>
 
@@ -93,7 +92,7 @@ const IntroTab: React.FC = () => {
               <li><strong>Real Estate</strong> - Property values</li>
               <li><strong>Mortgage</strong> - Home loan balance</li>
               <li><strong>Social Security</strong> - Expected SS benefits</li>
-              <li><strong>Life Insurance Benefit</strong> - Death benefit amounts</li>
+              <li><strong>Life Insurance Cash Value</strong> - Policy cash value; death benefits live on the Life Insurance tab</li>
             </ul>
           </div>
         </div>

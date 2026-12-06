@@ -691,6 +691,23 @@ button[type="button"] {
   flex-wrap: wrap;
 }
 
+.chart-dollars {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: var(--control-h);
+  font-size: 13px;
+  color: var(--ink-2);
+  cursor: pointer;
+}
+
+.chart-dollars input {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--accent);
+}
+
 .zoom-controls {
   display: flex;
   align-items: center;

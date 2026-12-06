@@ -3,6 +3,7 @@ package rg.financialplanning.web.db;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
+import rg.financialplanning.web.dto.EarningsYearDTO;
 import rg.financialplanning.web.dto.FinancialEntryDTO;
 import rg.financialplanning.web.dto.FinancialPlanDTO;
 import rg.financialplanning.web.dto.PersonDTO;
@@ -46,7 +47,7 @@ public class PlanRepositoryTest {
         assertTrue(plan.getRates().isEmpty());
         assertTrue(plan.getStatesByYear().isEmpty());
         assertNull(repo.updatedAt());
-        assertEquals(4, db.schemaVersion());
+        assertEquals(11, db.schemaVersion());
     }
 
     @Test
@@ -64,6 +65,7 @@ public class PlanRepositoryTest {
         FinancialEntryDTO e2 = new FinancialEntryDTO("B", "QUALIFIED", "401k (as of 2026-11-21)", 250000, 2026, 2056);
         e2.setId(3L);
         e2.setSource("aggregator:42");
+        e2.setAsOf("2026-11-21");
         FinancialEntryDTO e3 = new FinancialEntryDTO("A", "EXPENSE", "Living", 60000, 2026, 2056);
         FinancialEntryDTO e4 = new FinancialEntryDTO("A", "MORTGAGE", "House", 750000, 2026, 2056);
         e4.setAnnualPayment(87600);
@@ -96,6 +98,8 @@ public class PlanRepositoryTest {
         assertEquals("Salary", back.getEntries().get(0).getDescription());
         assertEquals(Long.valueOf(3), back.getEntries().get(1).getId());
         assertEquals("aggregator:42", back.getEntries().get(1).getSource());
+        assertEquals("2026-11-21", back.getEntries().get(1).getAsOf());
+        assertNull(back.getEntries().get(0).getAsOf());
         assertEquals(250000, back.getEntries().get(1).getValue());
         assertEquals("an entry without an id gets one above the highest", Long.valueOf(8), back.getEntries().get(2).getId());
         assertNull(back.getEntries().get(2).getSource());
@@ -107,6 +111,28 @@ public class PlanRepositoryTest {
         assertEquals(2, back.getStatesByYear().size());
         assertEquals("FL", back.getStatesByYear().get(1).getState());
         assertEquals(2031, back.getStatesByYear().get(1).getStartYear());
+    }
+
+    @Test
+    public void earningsRecordRoundTripsAndIsReplaced() {
+        FinancialPlanDTO plan = new FinancialPlanDTO();
+        PersonDTO a = new PersonDTO("A", 1975);
+        a.setEarnings(List.of(new EarningsYearDTO(2001, 50_000), new EarningsYearDTO(2000, 40_000.5)));
+        PersonDTO b = new PersonDTO("B", 1976);
+        plan.getPersons().add(a);
+        plan.getPersons().add(b);
+        repo.save(plan);
+
+        FinancialPlanDTO back = repo.load();
+        List<EarningsYearDTO> e = back.getPersons().get(0).getEarnings();
+        assertEquals(2, e.size());
+        assertEquals(2000, e.get(0).getYear());
+        assertEquals(40_000.5, e.get(0).getAmount(), 0.0);
+        assertTrue(back.getPersons().get(1).getEarnings().isEmpty());
+
+        back.getPersons().get(0).setEarnings(List.of(new EarningsYearDTO(2002, 1)));
+        repo.save(back);
+        assertEquals(1, repo.load().getPersons().get(0).getEarnings().size());
     }
 
     @Test

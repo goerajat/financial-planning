@@ -1,5 +1,5 @@
 import axios from 'axios';
-import { ExplainThread, FinancialPlan, HealthPremiumEstimate, HealthPremiumEstimateRequest, RateConfig, RefreshBalancesResponse, RefreshRun, YearSummary, SensitivityAnalysisRequest, SensitivityAnalysisResponse, RothComparisonRequest, RothComparisonResponse, StateScenarioRequest, StateScenarioResponse, ScenarioPdfRequest } from '../types';
+import { SpendingImportRecord, SpendingImportResult, SpendingLinesResponse, SpendingReview, ExplainThread, FinancialPlan, HealthPremiumEstimate, StateScenario, HealthPremiumEstimateRequest, RateConfig, RefreshBalancesResponse, RefreshRun, YearSummary, SensitivityAnalysisRequest, SensitivityAnalysisResponse, RothComparisonRequest, RothComparisonResponse, StateScenarioRequest, StateScenarioResponse, ScenarioPdfRequest, LifePolicy, LifeForecastYear, LifeSummary, SocialSecurityReport, EarningsYear } from '../types';
 
 const API_BASE = process.env.REACT_APP_API_URL || '/api';
 
@@ -21,6 +21,18 @@ export const planApi = {
     return response.data;
   },
 
+  socialSecurity: async (planData: FinancialPlan): Promise<SocialSecurityReport> => {
+    const response = await api.post('/plan/social-security', planData);
+    return response.data;
+  },
+
+  parseEarnings: async (text: string): Promise<EarningsYear[]> => {
+    const response = await api.post('/plan/social-security/parse', text, {
+      headers: { 'Content-Type': 'text/plain' },
+    });
+    return response.data;
+  },
+
   getHistory: async (): Promise<RefreshRun[]> => {
     const response = await api.get('/plan/history');
     return response.data;
@@ -31,9 +43,10 @@ export const planApi = {
     return response.data;
   },
 
-  generatePdf: async (planData: FinancialPlan): Promise<Blob> => {
+  generatePdf: async (planData: FinancialPlan, todaysDollars = false, rewriteSummary = false): Promise<Blob> => {
     const response = await api.post('/plan/generate', planData, {
       responseType: 'blob',
+      params: { dollars: todaysDollars ? 'today' : 'nominal', refresh: rewriteSummary ? 'true' : 'false' },
     });
     return response.data;
   },
@@ -84,6 +97,16 @@ export const planApi = {
     return response.data;
   },
 
+  getStateScenarios: async (): Promise<StateScenario[]> => {
+    const response = await api.get('/plan/state-scenarios');
+    return response.data;
+  },
+
+  saveStateScenarios: async (scenarios: StateScenario[]): Promise<StateScenario[]> => {
+    const response = await api.put('/plan/state-scenarios', scenarios);
+    return response.data;
+  },
+
   runStateScenarioAnalysis: async (request: StateScenarioRequest): Promise<StateScenarioResponse> => {
     const response = await api.post('/plan/state-scenario', request);
     return response.data;
@@ -114,6 +137,26 @@ export const planApi = {
     return response.data;
   },
 
+  getLifePolicies: async (): Promise<LifePolicy[]> => {
+    const response = await api.get<LifePolicy[]>('/plan/life-insurance');
+    return response.data;
+  },
+
+  saveLifePolicies: async (policies: LifePolicy[]): Promise<LifePolicy[]> => {
+    const response = await api.put<LifePolicy[]>('/plan/life-insurance', policies);
+    return response.data;
+  },
+
+  parseIllustration: async (text: string): Promise<LifeForecastYear[]> => {
+    const response = await api.post<LifeForecastYear[]>('/plan/life-insurance/parse', { text });
+    return response.data;
+  },
+
+  lifeSummary: async (planData: FinancialPlan): Promise<LifeSummary> => {
+    const response = await api.post<LifeSummary>('/plan/life-insurance/summary', planData);
+    return response.data;
+  },
+
   generateScenarioPdf: async (request: ScenarioPdfRequest): Promise<Blob> => {
     const response = await api.post('/plan/generate-scenario', request, {
       responseType: 'blob',
@@ -123,3 +166,66 @@ export const planApi = {
 };
 
 export default api;
+
+export const spendingApi = {
+  lines: async (all = true): Promise<SpendingLinesResponse> => {
+    const response = await api.get('/spending/lines', { params: { all } });
+    return response.data;
+  },
+
+  review: async (): Promise<SpendingReview> => {
+    const response = await api.get('/spending/review');
+    return response.data;
+  },
+
+  importFiles: async (files: File[]): Promise<SpendingImportResult> => {
+    const form = new FormData();
+    files.forEach(f => {
+      const relative = (f as File & { webkitRelativePath?: string }).webkitRelativePath;
+      form.append('files', f, relative && relative.length > 0 ? relative : f.name);
+    });
+    const response = await api.post('/spending/import', form, { headers: { 'Content-Type': 'multipart/form-data' } });
+    return response.data;
+  },
+
+  confirmMatch: async (id: number): Promise<SpendingReview> => {
+    const response = await api.post(`/spending/matches/${id}/confirm`);
+    return response.data;
+  },
+
+  rejectMatch: async (id: number): Promise<SpendingReview> => {
+    const response = await api.post(`/spending/matches/${id}/reject`);
+    return response.data;
+  },
+
+  forgetMatch: async (id: number): Promise<SpendingReview> => {
+    const response = await api.delete(`/spending/matches/${id}`);
+    return response.data;
+  },
+
+  updateLine: async (id: string, update: { category?: string; counted?: boolean; rulePattern?: string }): Promise<void> => {
+    await api.put(`/spending/lines/${id}`, update);
+  },
+
+  rematch: async (): Promise<void> => {
+    await api.post('/spending/rematch');
+  },
+
+  imports: async (): Promise<SpendingImportRecord[]> => {
+    const response = await api.get('/spending/imports');
+    return response.data;
+  },
+
+  updateAccount: async (id: number, update: { label: string; holder: string | null; last4: string | null }): Promise<void> => {
+    await api.put(`/spending/accounts/${id}`, update);
+  },
+
+  deleteRule: async (id: number): Promise<SpendingReview> => {
+    const response = await api.delete(`/spending/rules/${id}`);
+    return response.data;
+  },
+
+  reset: async (): Promise<void> => {
+    await api.delete('/spending/all');
+  },
+};

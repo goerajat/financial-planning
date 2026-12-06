@@ -84,7 +84,24 @@ public class ClaudeCliRunner {
         return exec(command, prompt);
     }
 
+    /** One run at a time for the whole planner: the CLI is metered and a second process doubles the wait. */
+    private static final java.util.concurrent.Semaphore GATE = new java.util.concurrent.Semaphore(1, true);
+
     private Result exec(List<String> command, String prompt) {
+        try {
+            GATE.acquire();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return Result.error("interrupted", 0);
+        }
+        try {
+            return execNow(command, prompt);
+        } finally {
+            GATE.release();
+        }
+    }
+
+    private Result execNow(List<String> command, String prompt) {
         long start = System.currentTimeMillis();
         log.info("claude run: {} (prompt on stdin, {} chars)", String.join(" ", command), prompt.length());
         try {

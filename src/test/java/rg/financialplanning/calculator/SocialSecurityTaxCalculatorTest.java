@@ -94,7 +94,7 @@ public class SocialSecurityTaxCalculatorTest {
         individuals.put("John", individual);
 
         YearlySummary summary = new YearlySummary(2024, 100000, 50000,
-                0, 0, 0, 0, 0, 0, 0, 0, individuals);
+                0, 0, 0, 0, 0, 0, 0, individuals);
 
         double expected = 100000 * 0.062; // Employee rate
         assertEquals(expected, calculator.calculateTax(summary, FilingStatus.MARRIED_FILING_JOINTLY), 0.01);
@@ -110,7 +110,7 @@ public class SocialSecurityTaxCalculatorTest {
         individuals.put("Jane", individual);
 
         YearlySummary summary = new YearlySummary(2024, 100000, 50000,
-                0, 0, 0, 0, 0, 0, 0, 0, individuals);
+                0, 0, 0, 0, 0, 0, 0, individuals);
 
         double expected = 100000 * 0.124; // Self-employed rate
         assertEquals(expected, calculator.calculateTax(summary, FilingStatus.MARRIED_FILING_JOINTLY), 0.01);
@@ -131,7 +131,7 @@ public class SocialSecurityTaxCalculatorTest {
         individuals.put("Jane", janeSummary);
 
         YearlySummary summary = new YearlySummary(2024, 180000, 70000,
-                0, 0, 0, 0, 0, 0, 0, 0, individuals);
+                0, 0, 0, 0, 0, 0, 0, individuals);
 
         double johnTax = 100000 * 0.062;  // Employee rate
         double janeTax = 80000 * 0.124;   // Self-employed rate
@@ -148,7 +148,7 @@ public class SocialSecurityTaxCalculatorTest {
     @Test
     public void testCalculateOrdinaryIncome_belowWageBase() {
         YearlySummary summary = new YearlySummary(2024, 100000, 50000,
-                0, 0, 0, 0, 0, 0, 0, 0, null);
+                0, 0, 0, 0, 0, 0, 0, null);
 
         assertEquals(100000, calculator.calculateOrdinaryIncome(summary), 0.01);
     }
@@ -156,7 +156,7 @@ public class SocialSecurityTaxCalculatorTest {
     @Test
     public void testCalculateOrdinaryIncome_aboveWageBase() {
         YearlySummary summary = new YearlySummary(2024, 200000, 50000,
-                0, 0, 0, 0, 0, 0, 0, 0, null);
+                0, 0, 0, 0, 0, 0, 0, null);
 
         assertEquals(168600, calculator.calculateOrdinaryIncome(summary), 0.01);
     }

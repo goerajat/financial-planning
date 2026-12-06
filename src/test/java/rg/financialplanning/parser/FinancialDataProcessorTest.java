@@ -672,6 +672,5 @@ public class FinancialDataProcessorTest {
         assertEquals(100000, summaries[0].lifeInsuranceCash(), 0.01);
         assertEquals(100000 * 1.04 + 50000, summaries[1].lifeInsuranceCash(), 0.01);
         assertEquals((100000 * 1.04 + 50000) * 1.04, summaries[2].lifeInsuranceCash(), 0.01);
-        assertEquals(0.0, summaries[2].lifeInsuranceBenefits(), 0.01);
     }
 }

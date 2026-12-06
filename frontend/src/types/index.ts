@@ -11,6 +11,74 @@ export interface Person {
   preMedicarePremiumMonthly?: number;
   /** Medicare supplement plus Part D plan, per month. */
   medicarePlanPremiumMonthly?: number;
+  /** SSA earnings record (taxed Social Security earnings by year); replaces socialSecurityFraMonthly. */
+  earnings?: EarningsYear[];
+}
+
+export interface EarningsYear {
+  year: number;
+  amount: number;
+}
+
+export interface SsYearRow {
+  year: number;
+  earnings: number;
+  source: 'RECORD' | 'PLAN';
+  indexFactor: number;
+  indexed: number;
+  counted: boolean;
+}
+
+export interface SsComputation {
+  indexYear: number;
+  indexAwi: number;
+  recordFirstYear: number;
+  recordLastYear: number;
+  plannedFirstYear: number;
+  plannedLastYear: number;
+  years: SsYearRow[];
+  countedYears: number;
+  indexedTotal: number;
+  aime: number;
+  bendPoint1: number;
+  bendPoint2: number;
+  tier1: number;
+  tier2: number;
+  tier3: number;
+  pia: number;
+  todaysWageLevel: boolean;
+}
+
+export interface SsPersonBenefit {
+  name: string;
+  yearOfBirth: number;
+  fullRetirementAgeMonths: number;
+  claimAge: number;
+  statementMonthly: number;
+  fraMonthly: number;
+  fromRecord: boolean;
+  computation: SsComputation | null;
+  recordOnlyPia: number | null;
+  /** Ages 62..70. */
+  monthlyByClaimAge: number[];
+}
+
+export interface SsClaimScenario {
+  claimAges: number[];
+  lifetimeBenefits: number;
+  lifetimeBenefitsToday: number;
+  endNetWorth: number;
+  endNetWorthToday: number;
+  current: boolean;
+}
+
+export interface SocialSecurityReport {
+  latestAwiYear: number;
+  latestTaxableMax: number;
+  persons: SsPersonBenefit[];
+  scenarios: SsClaimScenario[];
+  endYear: number;
+  deflateRatePct: number;
 }
 
 export interface FinancialEntry {
@@ -22,6 +90,8 @@ export interface FinancialEntry {
   startYear: number;
   endYear: number;
   source?: string;
+  /** Aggregator rows: the ISO date the balance was read. */
+  asOf?: string;
   /** MORTGAGE only: fixed yearly payment, principal plus interest. */
   annualPayment?: number;
 }
@@ -91,12 +161,10 @@ export const ITEM_TYPES = [
   { value: 'ROTH', label: 'Roth IRA' },
   { value: 'CASH', label: 'Cash' },
   { value: 'REAL_ESTATE', label: 'Real Estate' },
-  { value: 'LIFE_INSURANCE_BENEFIT', label: 'Life Insurance Benefit' },
   { value: 'LIFE_INSURANCE_CASH', label: 'Life Insurance Cash Value' },
   { value: 'SOCIAL_SECURITY_BENEFITS', label: 'Social Security Benefits' },
   { value: 'ROTH_CONTRIBUTION', label: 'Roth Contribution' },
   { value: 'QUALIFIED_CONTRIBUTION', label: 'Qualified Contribution' },
-  { value: 'LIFE_INSURANCE_CONTRIBUTION', label: 'Life Insurance Premium' },
   { value: 'MORTGAGE', label: 'Mortgage' },
   { value: 'MORTGAGE_REPAYMENT', label: 'Mortgage Extra Payment' },
   { value: 'ONE_OFF_PROCEEDS', label: 'One-off Proceeds' },
@@ -183,9 +251,23 @@ export interface RothComparisonResponse {
 }
 
 // State Scenario Analysis Types
+/** A change of home in a scenario; prices in today's dollars. */
+export interface HomeMove {
+  year: number;
+  sellHome: boolean;
+  soldEntryDescription: string | null;
+  costBasis: number;
+  sellingCostPct: number;
+  newHomePriceToday: number;
+  rentYearly: number;
+  excessTo: 'NON_QUALIFIED' | 'CASH';
+  expenseChangeYearly: number;
+}
+
 export interface StateScenario {
   name: string;
   statesByYear: StateByYear[];
+  homeMoves?: HomeMove[];
 }
 
 export interface StateScenarioRequest {
@@ -211,6 +293,8 @@ export interface StateScenarioRow {
   scenarioName: string;
   scenarioDescription: string;
   cells: StateScenarioCell[];
+  /** What each home move did in its year, in the engine's words. */
+  homeMoveNotes?: string[];
 }
 
 export interface StateScenarioResponse {
@@ -227,6 +311,7 @@ export interface ScenarioPdfRequest {
   rateType?: string;
   rateValue?: number;
   scenarioStatesByYear?: StateByYear[];
+  homeMoves?: HomeMove[];
   scenarioName?: string;
 }
 
@@ -298,7 +383,6 @@ export interface YearSummary {
   cash: number;
   realEstate: number;
   lifeInsuranceCash: number;
-  lifeInsuranceBenefits: number;
   mortgageBalance: number;
   mortgagePayment: number;
   mortgageInterest: number;
@@ -308,6 +392,52 @@ export interface YearSummary {
   irmaaSurcharge: number;
   totalAssets: number;
   netWorth: number;
+  /** Per insured person: death benefit in force and the cash value of their policies. */
+  deathBenefit: Record<string, number>;
+  insuredCashValue: Record<string, number>;
+  /** Every death benefit together, and what the heirs would inherit if both insured people died that year. */
+  totalDeathBenefit: number;
+  estateNetWorth: number;
+}
+
+// Life insurance
+export type LifePolicyKind = 'WHOLE' | 'TERM' | 'GROUP';
+
+export const LIFE_POLICY_KINDS: { value: LifePolicyKind; label: string }[] = [
+  { value: 'WHOLE', label: 'Whole life (illustration)' },
+  { value: 'TERM', label: 'Term' },
+  { value: 'GROUP', label: 'Group cover while working' },
+];
+
+export interface LifeForecastYear {
+  year: number;
+  cashValue: number;
+  deathBenefit: number;
+}
+
+export interface LifeForecast {
+  id: number;
+  name: string;
+  note: string | null;
+  active: boolean;
+  years: LifeForecastYear[];
+}
+
+export interface LifePolicy {
+  id: number;
+  personName: string;
+  name: string;
+  kind: LifePolicyKind;
+  faceAmount: number;
+  startYear: number;
+  endYear: number;
+  source: string | null;
+  forecasts: LifeForecast[];
+}
+
+export interface LifeSummary {
+  assumptions: string[];
+  years: YearSummary[];
 }
 
 /** One question about the projection and its answer. */
@@ -329,4 +459,115 @@ export interface ExplainThread {
   messages: Explanation[];
   suggestions: string[] | null;
   earlier: Explanation[];
+}
+
+// ---- Spending tab ----
+
+export type SpendingLineSource = 'txn' | 'amazon' | 'amazonRefund';
+
+/** One bank, card or Amazon line as the server classifies it. amount is signed: negative is money out. */
+export interface SpendingLine {
+  id: string;
+  source: SpendingLineSource;
+  date: string;
+  amount: number;
+  category: string;
+  categorySource: string;
+  merchant: string;
+  description: string;
+  accountId: number | null;
+  account: string;
+  holder: string | null;
+  kind: string;
+  counted: boolean;
+  excluded: boolean;
+  matchId: number | null;
+  matchType: string | null;
+  note: string | null;
+  orderId: string | null;
+  product: string | null;
+  paymentMethod: string | null;
+  /** The category or the counted flag was set by hand. */
+  manual: boolean;
+}
+
+export interface SpendingAccount {
+  id: number;
+  key: string;
+  institution: string;
+  kind: string;
+  label: string;
+  last4: string | null;
+  holder: string | null;
+  lines: number;
+  firstDate: string | null;
+  lastDate: string | null;
+  months: Record<string, number>;
+}
+
+export interface SpendingStats {
+  storeCardPayments: number;
+  storeCardOrders: number;
+  storeCardRefunds: number;
+  proposedMatches: number;
+  uncategorised: number;
+  unmatchedPayments: number;
+  lines: number;
+}
+
+export interface SpendingLinesResponse {
+  lines: SpendingLine[];
+  accounts: SpendingAccount[];
+  categories: string[];
+  stats: SpendingStats;
+}
+
+export interface SpendingMatch {
+  id: number;
+  type: string;
+  confidence: number;
+  status: string;
+  note: string | null;
+  lines: SpendingLine[];
+}
+
+export interface SpendingRule {
+  id: number;
+  pattern: string;
+  category: string | null;
+  kind: string | null;
+  createdAt: string;
+}
+
+export interface SpendingReview {
+  proposed: SpendingMatch[];
+  applied: SpendingMatch[];
+  uncategorised: SpendingLine[];
+  unmatchedPayments: SpendingLine[];
+  rules: SpendingRule[];
+}
+
+export interface SpendingFileResult {
+  file: string;
+  format: string;
+  account: string | null;
+  rowsRead: number;
+  rowsNew: number;
+  warning: string | null;
+}
+
+export interface SpendingImportResult {
+  files: SpendingFileResult[];
+  rowsRead: number;
+  rowsNew: number;
+}
+
+export interface SpendingImportRecord {
+  id: number;
+  fileName: string;
+  format: string;
+  sha256: string;
+  importedAt: string;
+  rowsRead: number;
+  rowsNew: number;
 }

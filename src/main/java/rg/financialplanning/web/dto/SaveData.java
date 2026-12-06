@@ -64,8 +64,17 @@ public class SaveData {
         private int socialSecurityClaimAge;
         private double preMedicarePremiumMonthly;
         private double medicarePlanPremiumMonthly;
+        private List<EarningsYearDTO> earnings = new ArrayList<>();
 
         public PersonData() {
+        }
+
+        public List<EarningsYearDTO> getEarnings() {
+            return earnings;
+        }
+
+        public void setEarnings(List<EarningsYearDTO> earnings) {
+            this.earnings = earnings == null ? new ArrayList<>() : earnings;
         }
 
         public double getSocialSecurityFraMonthly() {

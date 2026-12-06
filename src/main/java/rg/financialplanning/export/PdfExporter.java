@@ -11,9 +11,14 @@ import com.itextpdf.kernel.font.PdfFontFactory;
 import com.itextpdf.kernel.geom.PageSize;
 import com.itextpdf.kernel.geom.Rectangle;
 import com.itextpdf.kernel.pdf.PdfDocument;
+import com.itextpdf.kernel.pdf.PdfOutline;
 import com.itextpdf.kernel.pdf.PdfPage;
+import com.itextpdf.kernel.pdf.PdfString;
 import com.itextpdf.kernel.pdf.PdfWriter;
+import com.itextpdf.kernel.pdf.action.PdfAction;
 import com.itextpdf.kernel.pdf.canvas.PdfCanvas;
+import com.itextpdf.kernel.pdf.navigation.PdfDestination;
+import com.itextpdf.kernel.pdf.navigation.PdfExplicitDestination;
 import com.itextpdf.layout.Canvas;
 import com.itextpdf.layout.Document;
 import com.itextpdf.layout.borders.Border;
@@ -21,22 +26,16 @@ import com.itextpdf.layout.borders.SolidBorder;
 import com.itextpdf.layout.element.AreaBreak;
 import com.itextpdf.layout.element.Cell;
 import com.itextpdf.layout.element.Image;
+import com.itextpdf.layout.element.Link;
 import com.itextpdf.layout.element.Paragraph;
 import com.itextpdf.layout.element.Table;
+import com.itextpdf.layout.element.Text;
 import com.itextpdf.layout.properties.AreaBreakType;
 import com.itextpdf.layout.properties.HorizontalAlignment;
 import com.itextpdf.layout.properties.TextAlignment;
 import com.itextpdf.layout.properties.UnitValue;
-import org.jfree.chart.ChartFactory;
-import org.jfree.chart.JFreeChart;
-import org.jfree.chart.axis.NumberAxis;
-import org.jfree.chart.plot.PlotOrientation;
-import org.jfree.chart.plot.XYPlot;
-import org.jfree.chart.renderer.xy.StackedXYAreaRenderer2;
-import org.jfree.chart.renderer.xy.XYLineAndShapeRenderer;
-import org.jfree.data.xy.DefaultTableXYDataset;
-import org.jfree.data.xy.XYSeries;
-import org.jfree.data.xy.XYSeriesCollection;
+import com.itextpdf.layout.properties.VerticalAlignment;
+import rg.financialplanning.life.LifeAssumptions;
 import rg.financialplanning.model.FinancialEntry;
 import rg.financialplanning.model.IndividualYearlySummary;
 import rg.financialplanning.model.ItemType;
@@ -44,45 +43,72 @@ import rg.financialplanning.model.Person;
 import rg.financialplanning.model.YearlySummary;
 
 import javax.imageio.ImageIO;
-import java.awt.*;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.OutputStream;
+import java.nio.file.Files;
 import java.nio.file.Path;
-import java.text.NumberFormat;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.ToDoubleFunction;
 
 /**
- * Exports yearly summaries to PDF format with organized sections:
- * - Current Inputs and Assumptions
- * - Net Worth Projections (5-year intervals)
- * - Cash Inflows (income, withdrawals, social security)
- * - Cash Outflows (expenses, contributions, taxes, mortgage payments)
- * - Assets (qualified, non-qualified, roth, cash, real estate, life insurance)
- * - Liabilities (mortgage balance)
- * - Net Worth
+ * The plan report: an executive summary with key figures and contents, the
+ * inputs and rate assumptions, the three charts (assets, cash flow, estate)
+ * each on its own titled page, a summary table at five-year intervals, and
+ * the yearly cash flows and balance sheet ten years to a page.
  *
- * Tables are paginated horizontally to ensure year columns fit within page boundaries.
+ * <p>One table style throughout: a filled header row, hairlines between rows,
+ * numbers right-aligned, totals in bold on a tint. Titles sit left over a rule
+ * in the report's blue; the running header names the section.
  */
 public class PdfExporter {
 
     private static final int MAX_YEARS_PER_PAGE = 10;
+    private static final int MAX_KEY_FIGURES = 6;
+    /** Letter landscape less the side margins. */
+    private static final float CONTENT_WIDTH = PageSize.LETTER.rotate().getWidth() - 60;
 
-    // Color palette
-    private static final DeviceRgb PRIMARY_COLOR = new DeviceRgb(41, 128, 185);       // Primary blue
-    private static final DeviceRgb ROW_ALTERNATE_COLOR = new DeviceRgb(245, 245, 245); // Light gray
-    private static final DeviceRgb TOTAL_ROW_COLOR = new DeviceRgb(180, 198, 220);    // Light blue
-    private static final DeviceRgb SUBSECTION_COLOR = new DeviceRgb(52, 73, 94);      // Dark gray
-    private static final DeviceRgb NET_WORTH_COLOR = new DeviceRgb(144, 175, 197);    // Medium blue
-    private static final DeviceRgb BORDER_COLOR = new DeviceRgb(200, 200, 200);       // Border gray
+    static final DeviceRgb PRIMARY_COLOR = new DeviceRgb(31, 112, 168);
+    static final DeviceRgb INK = new DeviceRgb(24, 24, 24);
+    static final DeviceRgb INK_2 = new DeviceRgb(90, 90, 90);
+    static final DeviceRgb INK_3 = new DeviceRgb(135, 135, 135);
+    static final DeviceRgb ROW_ALTERNATE_COLOR = new DeviceRgb(246, 247, 249);
+    static final DeviceRgb TOTAL_ROW_COLOR = new DeviceRgb(224, 233, 242);
+    static final DeviceRgb SUBSECTION_COLOR = new DeviceRgb(52, 73, 94);
+    static final DeviceRgb GROUP_ROW_COLOR = new DeviceRgb(236, 239, 243);
+    static final DeviceRgb NET_WORTH_COLOR = new DeviceRgb(196, 214, 231);
+    static final DeviceRgb BORDER_COLOR = new DeviceRgb(218, 221, 226);
+
+    private static final DateTimeFormatter AS_OF = DateTimeFormatter.ofPattern("MMM d, yyyy", Locale.US);
+
+    private boolean todaysDollars;
+
+    private PdfFont regular;
+    private PdfFont bold;
+    private PdfFont italic;
+    private HeaderFooterEventHandler header;
+    /** The planner's own figures, for the one-line readings over the charts. */
+    private PlanFacts facts;
+    /** Alternating tint of the table being built; reset per table so a skipped row never leaves two tints together. */
+    private int zebra;
+
+    /** Draw the charts in first-year dollars, deflated at the plan's expense inflation rate. */
+    public PdfExporter todaysDollars(boolean todaysDollars) {
+        this.todaysDollars = todaysDollars;
+        return this;
+    }
 
     public void exportYearlySummariesToPdf(YearlySummary[] summaries, String filePath) throws IOException {
         exportYearlySummariesToPdf(summaries, null, Path.of(filePath));
@@ -97,1053 +123,959 @@ public class PdfExporter {
     }
 
     public void exportYearlySummariesToPdf(YearlySummary[] summaries, FinancialPlanInputs inputs, Path filePath) throws IOException {
+        exportYearlySummariesToPdf(summaries, inputs, filePath, null);
+    }
+
+    /**
+     * Writes the report. The narrative pages come from {@code narrative} when one was written, else from the
+     * planner's own figures. The document is laid out twice: the first pass learns where each section lands so
+     * the contents on page 1 and the "Page x of y" footer can carry real numbers in the second.
+     */
+    public void exportYearlySummariesToPdf(YearlySummary[] summaries, FinancialPlanInputs inputs, Path filePath,
+                                           PdfNarrative narrative) throws IOException {
         if (summaries == null || summaries.length == 0) {
             throw new IllegalArgumentException("Summaries array cannot be null or empty");
         }
+        double deflateRate = deflateRate(inputs);
+        facts = PlanFacts.of(summaries, deflateRate);
+        PdfNarrative text = narrative != null ? narrative : PdfNarrative.fallback(facts, null);
+        BufferedImage assets = PlanCharts.assetsChart(summaries, deflateRate);
+        BufferedImage cashFlow = PlanCharts.cashFlowChart(summaries, deflateRate);
+        BufferedImage estate = PlanCharts.insuredNames(summaries).isEmpty() ? null : PlanCharts.estateChart(summaries, deflateRate);
+        Layout first = render(OutputStream.nullOutputStream(), summaries, inputs, text, assets, cashFlow, estate, null);
+        try (OutputStream out = Files.newOutputStream(filePath)) {
+            render(out, summaries, inputs, text, assets, cashFlow, estate, first);
+        }
+    }
 
-        // Collect all unique individual names across all years
+    /** Where each section starts, by key, and how many pages the document has. */
+    record Layout(Map<String, Integer> pages, int totalPages) {}
+
+    /** One line of the contents: a key the page map and the named destination share, a title, and its depth. */
+    record Entry(String key, String title, int level) {}
+
+    static final String SEC_SUMMARY = "summary";
+    static final String SEC_INPUTS = "inputs";
+    static final String SEC_PROJECTIONS = "projections";
+    static final String SEC_CASH_FLOW = "cashflow";
+    static final String SEC_ESTATE = "estate";
+    static final String SEC_ESTATE_ASSUMPTIONS = "estateassumptions";
+    static final String SEC_SUMMARY_TABLE = "summarytable";
+    static final String SEC_TABLES = "tables";
+
+    private double deflateRate(FinancialPlanInputs inputs) {
+        double expenseRate = inputs != null && inputs.percentageRates() != null
+                ? inputs.percentageRates().getOrDefault(ItemType.EXPENSE, 0.0) : 0.0;
+        return todaysDollars ? expenseRate : 0.0;
+    }
+
+    static List<Entry> contents(YearlySummary[] summaries, boolean withInputs, boolean withPolicies) {
+        List<Entry> out = new ArrayList<>();
+        out.add(new Entry(SEC_SUMMARY, "Executive summary", 0));
+        if (withInputs) out.add(new Entry(SEC_INPUTS, "Inputs and assumptions", 0));
+        out.add(new Entry(SEC_PROJECTIONS, "Projections", 0));
+        out.add(new Entry(SEC_PROJECTIONS, "Assets over time", 1));
+        out.add(new Entry(SEC_CASH_FLOW, "Cash flow", 1));
+        if (!PlanCharts.insuredNames(summaries).isEmpty()) {
+            out.add(new Entry(SEC_ESTATE, "Estate for heirs", 1));
+            if (withPolicies) out.add(new Entry(SEC_ESTATE_ASSUMPTIONS, "Estate assumptions", 1));
+        }
+        out.add(new Entry(SEC_SUMMARY_TABLE, "Summary table", 1));
+        out.add(new Entry(SEC_TABLES + 0, "Cash flows and balance sheet", 0));
+        int totalPages = (summaries.length + MAX_YEARS_PER_PAGE - 1) / MAX_YEARS_PER_PAGE;
+        if (totalPages > 1) {
+            for (int i = 0; i < totalPages; i++) {
+                int from = summaries[i * MAX_YEARS_PER_PAGE].year();
+                int to = summaries[Math.min((i + 1) * MAX_YEARS_PER_PAGE, summaries.length) - 1].year();
+                out.add(new Entry(SEC_TABLES + i, "Years " + from + " to " + to, 1));
+            }
+        }
+        return out;
+    }
+
+    private Layout render(OutputStream out, YearlySummary[] summaries, FinancialPlanInputs inputs, PdfNarrative text,
+                          BufferedImage assetsImage, BufferedImage cashFlowImage, BufferedImage estateImage,
+                          Layout known) throws IOException {
         Set<String> allNames = new LinkedHashSet<>();
         for (YearlySummary summary : summaries) {
             if (summary != null && summary.individualSummaries() != null) {
                 allNames.addAll(summary.individualSummaries().keySet());
             }
         }
+        String prepared = LocalDateTime.now().format(DateTimeFormatter.ofPattern("MMMM d, yyyy", Locale.US));
+        Map<String, Integer> pages = new LinkedHashMap<>();
+        List<Entry> entries = contents(summaries, inputs != null, inputs != null && !inputs.lifePolicies().isEmpty());
 
-        // Capture generation timestamp
-        String generationTime = LocalDateTime.now().format(DateTimeFormatter.ofPattern("MMMM d, yyyy 'at' h:mm a"));
-
-        try (PdfWriter writer = new PdfWriter(filePath.toFile());
+        try (PdfWriter writer = new PdfWriter(out);
              PdfDocument pdf = new PdfDocument(writer);
              Document document = new Document(pdf, PageSize.LETTER.rotate())) {
+            regular = PdfFontFactory.createFont("Helvetica");
+            bold = PdfFontFactory.createFont("Helvetica-Bold");
+            italic = PdfFontFactory.createFont("Helvetica-Oblique");
+            header = new HeaderFooterEventHandler(prepared, known == null ? 0 : known.totalPages(), regular, bold, italic);
+            pdf.addEventHandler(PdfDocumentEvent.END_PAGE, header);
+            document.setMargins(48, 30, 42, 30);
+            document.setFont(regular).setFontColor(INK);
 
-            // Add header/footer handler
-            pdf.addEventHandler(PdfDocumentEvent.END_PAGE, new HeaderFooterEventHandler(generationTime));
+            addExecutiveSummary(document, summaries, text, entries, known, pages);
 
-            // Margins: top increased for header, bottom increased for footer
-            document.setMargins(45, 30, 40, 30);
-
-            // Section 1: Current Inputs and Assumptions (if inputs provided)
             if (inputs != null) {
-                addInputsAndAssumptionsSection(document, inputs);
                 document.add(new AreaBreak(AreaBreakType.NEXT_PAGE));
+                addInputsAndAssumptionsSection(document, inputs, summaries[0].year(), pages);
             }
 
-            // Section 2: Net Worth Projections (5-year intervals)
-            addNetWorthProjectionsSection(document, summaries);
+            document.add(new AreaBreak(AreaBreakType.NEXT_PAGE));
+            addProjectionsSection(document, summaries, inputs, text, assetsImage, cashFlowImage, estateImage, pages);
             document.add(new AreaBreak(AreaBreakType.NEXT_PAGE));
 
-            // Section 3: Cash Flows and Assets/Liabilities (paginated yearly tables)
             int totalYears = summaries.length;
             int totalPages = (totalYears + MAX_YEARS_PER_PAGE - 1) / MAX_YEARS_PER_PAGE;
-
             for (int pageIndex = 0; pageIndex < totalPages; pageIndex++) {
-                if (pageIndex > 0) {
-                    document.add(new AreaBreak(AreaBreakType.NEXT_PAGE));
-                }
-
+                if (pageIndex > 0) document.add(new AreaBreak(AreaBreakType.NEXT_PAGE));
                 int startIndex = pageIndex * MAX_YEARS_PER_PAGE;
                 int endIndex = Math.min(startIndex + MAX_YEARS_PER_PAGE, totalYears);
                 YearlySummary[] pageSummaries = Arrays.copyOfRange(summaries, startIndex, endIndex);
-
-                // Title with page info
-                PdfFont boldFont = PdfFontFactory.createFont("Helvetica-Bold");
+                int startYear = pageSummaries[0].year();
+                int endYear = pageSummaries[pageSummaries.length - 1].year();
                 String titleText = "Cash Flows and Balance Sheet";
-                if (totalPages > 1) {
-                    int startYear = pageSummaries[0].year();
-                    int endYear = pageSummaries[pageSummaries.length - 1].year();
-                    titleText += " (Years " + startYear + "-" + endYear + ")";
-                }
-                Paragraph title = new Paragraph(titleText)
-                        .setFont(boldFont)
-                        .setFontSize(20)
-                        .setTextAlignment(TextAlignment.CENTER)
-                        .setMarginBottom(25);
-                document.add(title);
-
-                // Build table for this page's years
-                Table table = buildTableForYears(pageSummaries, allNames);
-                document.add(table);
+                if (totalPages > 1) titleText += ", " + startYear + " to " + endYear;
+                document.add(title(titleText));
+                mark(document, pages, SEC_TABLES + pageIndex, pageIndex == 0 ? "Cash flows and balance sheet"
+                        : "Years " + startYear + " to " + endYear);
+                document.add(buildTableForYears(pageSummaries, allNames));
             }
+            return new Layout(pages, pdf.getNumberOfPages());
         }
     }
 
-    private void addInputsAndAssumptionsSection(Document document, FinancialPlanInputs inputs) throws IOException {
-        PdfFont boldFont = PdfFontFactory.createFont("Helvetica-Bold");
+    /**
+     * Records the page the last-added element landed on as the start of a section, names it as a destination the
+     * contents can link to, adds it to the viewer's bookmarks and to the running header. Call right after the title.
+     */
+    private void mark(Document document, Map<String, Integer> pages, String key, String title) {
+        mark(document, pages, key, title, title);
+    }
 
-        // Title
-        Paragraph title = new Paragraph("Current Inputs and Assumptions")
-                .setFont(boldFont)
-                .setFontSize(22)
-                .setTextAlignment(TextAlignment.CENTER)
-                .setMarginBottom(25);
-        document.add(title);
+    /** As {@link #mark(Document, Map, String, String)}, with the running header reading {@code headerLabel}. */
+    private void mark(Document document, Map<String, Integer> pages, String key, String title, String headerLabel) {
+        PdfDocument pdf = document.getPdfDocument();
+        int page = pdf.getNumberOfPages();
+        pages.put(key, page);
+        pdf.addNamedDestination(key, PdfExplicitDestination.createFit(pdf.getPage(page)).getPdfObject());
+        PdfOutline outline = pdf.getOutlines(false).addOutline(title);
+        outline.addDestination(PdfDestination.makeDestination(new PdfString(key)));
+        header.sections.put(page, headerLabel);
+    }
 
-        // Persons Section
+    // ===== Typography =====
+
+    private Paragraph title(String text) {
+        return new Paragraph(text).setFont(bold).setFontSize(19).setFontColor(INK)
+                .setBorderBottom(new SolidBorder(PRIMARY_COLOR, 1.2f)).setPaddingBottom(5)
+                .setMarginTop(0).setMarginBottom(10);
+    }
+
+    private Paragraph subtitle(String text) {
+        return new Paragraph(text).setFont(regular).setFontSize(10).setFontColor(INK_2).setMultipliedLeading(1.3f)
+                .setMarginTop(0).setMarginBottom(10);
+    }
+
+    /** The chart page's reading, one line in ink under the noun title. */
+    private Paragraph insight(String text) {
+        return new Paragraph(text).setFont(bold).setFontSize(12.5f).setFontColor(INK).setMultipliedLeading(1.2f)
+                .setMarginTop(0).setMarginBottom(4);
+    }
+
+    /** A key to the chart's marks, set in type under the image so it prints at its real size. */
+    private Paragraph legend(List<PlanCharts.Key> keys) {
+        Paragraph p = new Paragraph().setFontSize(9).setFontColor(INK_2).setMarginTop(2).setMarginBottom(0)
+                .setTextAlignment(TextAlignment.CENTER);
+        boolean firstKey = true;
+        for (PlanCharts.Key k : keys) {
+            if (!firstKey) p.add(new Text("\u00a0\u00a0\u00a0\u00a0\u00a0"));
+            firstKey = false;
+            DeviceRgb c = rgb(k.color());
+            switch (k.style()) {
+                case SWATCH -> p.add(new Text("\u00a0\u00a0\u00a0\u00a0").setBackgroundColor(c));
+                case LINE -> p.add(new Text("\u2014\u2014").setFont(bold).setFontColor(c));
+                case DASH -> p.add(new Text("\u2013 \u2013 \u2013").setFont(bold).setFontColor(c));
+            }
+            p.add(new Text("\u00a0" + k.name()));
+        }
+        return p;
+    }
+
+    /** The colour as printed on white, its transparency blended in. */
+    static DeviceRgb rgb(java.awt.Color c) {
+        double a = c.getAlpha() / 255.0;
+        return new DeviceRgb((int) Math.round(255 + (c.getRed() - 255) * a), (int) Math.round(255 + (c.getGreen() - 255) * a),
+                (int) Math.round(255 + (c.getBlue() - 255) * a));
+    }
+
+    private Paragraph subsection(String text) {
+        return new Paragraph(text).setFont(bold).setFontSize(11.5f).setFontColor(SUBSECTION_COLOR)
+                .setMarginTop(14).setMarginBottom(5);
+    }
+
+    private Paragraph note(String text) {
+        return new Paragraph(text).setFont(regular).setFontSize(8.5f).setFontColor(INK_2).setMultipliedLeading(1.25f)
+                .setMarginTop(4).setMarginBottom(0);
+    }
+
+    // ===== The one table style =====
+
+    private Table table(float[] widths, float widthPercent, float fontSize) {
+        Table t = new Table(UnitValue.createPercentArray(widths));
+        t.setWidth(UnitValue.createPercentValue(widthPercent));
+        t.setFontSize(fontSize);
+        t.setBorder(Border.NO_BORDER);
+        zebra = 0;
+        return t;
+    }
+
+    private Cell th(String text, TextAlignment align) {
+        return new Cell().add(new Paragraph(text).setFont(bold).setMultipliedLeading(1.1f))
+                .setBackgroundColor(PRIMARY_COLOR).setFontColor(ColorConstants.WHITE)
+                .setTextAlignment(align).setBorder(Border.NO_BORDER)
+                .setPaddingTop(5).setPaddingBottom(5).setPaddingLeft(6).setPaddingRight(6);
+    }
+
+    private void headers(Table t, String[] labels, TextAlignment[] aligns) {
+        for (int i = 0; i < labels.length; i++) t.addHeaderCell(th(labels[i], aligns[i]));
+    }
+
+    /** A body cell: hairline below, the row's tint, bold on a total row. */
+    private Cell td(String text, TextAlignment align, boolean tinted, boolean total) {
+        Paragraph p = new Paragraph(text == null ? "" : text).setMultipliedLeading(1.15f);
+        if (total) p.setFont(bold);
+        Cell c = new Cell().add(p).setTextAlignment(align).setBorder(Border.NO_BORDER)
+                .setBorderBottom(new SolidBorder(BORDER_COLOR, 0.4f))
+                .setPaddingTop(4).setPaddingBottom(4).setPaddingLeft(6).setPaddingRight(6);
+        if (total) {
+            c.setBackgroundColor(TOTAL_ROW_COLOR).setBorderTop(new SolidBorder(SUBSECTION_COLOR, 0.6f));
+        } else if (tinted) {
+            c.setBackgroundColor(ROW_ALTERNATE_COLOR);
+        }
+        return c;
+    }
+
+    /** One body row in the running zebra, right-aligning the columns {@code aligns} says. */
+    private void row(Table t, TextAlignment[] aligns, String... values) {
+        boolean tinted = zebra++ % 2 == 1;
+        for (int i = 0; i < values.length; i++) t.addCell(td(values[i], aligns[i], tinted, false));
+    }
+
+    private void totalRow(Table t, TextAlignment[] aligns, String... values) {
+        for (int i = 0; i < values.length; i++) t.addCell(td(values[i], aligns[i], false, true));
+        zebra = 0;
+    }
+
+    /** A row naming a group of the rows under it, across every column. */
+    private void groupRow(Table t, int columns, String label) {
+        t.addCell(new Cell(1, columns).add(new Paragraph(label).setFont(bold).setFontColor(SUBSECTION_COLOR))
+                .setBackgroundColor(GROUP_ROW_COLOR).setBorder(Border.NO_BORDER)
+                .setBorderBottom(new SolidBorder(BORDER_COLOR, 0.4f))
+                .setPaddingTop(4).setPaddingBottom(4).setPaddingLeft(6));
+        zebra = 0;
+    }
+
+    private static TextAlignment[] aligns(String spec) {
+        TextAlignment[] out = new TextAlignment[spec.length()];
+        for (int i = 0; i < spec.length(); i++) out[i] = spec.charAt(i) == 'r' ? TextAlignment.RIGHT : TextAlignment.LEFT;
+        return out;
+    }
+
+    // ===== Executive summary =====
+
+    private void addExecutiveSummary(Document document, YearlySummary[] summaries, PdfNarrative text,
+                                     List<Entry> entries, Layout known, Map<String, Integer> pages) {
+        int firstYear = summaries[0].year();
+        int lastYear = summaries[summaries.length - 1].year();
+
+        document.add(title("Executive Summary"));
+        mark(document, pages, SEC_SUMMARY, "Executive summary");
+        String basis = todaysDollars ? firstYear + " dollars" : "nominal dollars";
+        document.add(subtitle(String.format("Projection %d to %d, in %s.", firstYear, lastYear, basis)));
+
+        Table columns = new Table(UnitValue.createPercentArray(new float[] {62, 38})).useAllAvailableWidth();
+        columns.setBorder(Border.NO_BORDER);
+
+        Cell left = new Cell().setBorder(Border.NO_BORDER).setPaddingRight(24).setPaddingLeft(0);
+        if (text.headline() != null && !text.headline().isBlank()) {
+            left.add(new Paragraph(text.headline()).setFont(bold).setFontSize(14).setFontColor(PRIMARY_COLOR)
+                    .setMultipliedLeading(1.2f).setMarginBottom(12));
+        }
+        for (String para : text.summary()) {
+            left.add(new Paragraph(para).setFontSize(10).setMultipliedLeading(1.35f).setMarginBottom(7)
+                    .setTextAlignment(TextAlignment.JUSTIFIED));
+        }
+        if (!text.fromModel()) {
+            String why = text.note() == null || text.note().isBlank() ? "" : " (" + text.note() + ")";
+            left.add(new Paragraph("The written summary was not generated" + why
+                    + ". This page is the planner's own description of its figures.")
+                    .setFont(italic).setFontSize(8.5f).setFontColor(INK_2).setMarginTop(10));
+        }
+        columns.addCell(left);
+
+        Cell right = new Cell().setBorder(Border.NO_BORDER).setPaddingLeft(4);
+        right.add(sideHeading("Key figures"));
+        Table figures = new Table(UnitValue.createPercentArray(new float[] {60, 40})).useAllAvailableWidth()
+                .setMarginBottom(12);
+        int row = 0;
+        List<PdfNarrative.KeyFigure> shown = text.keyFigures().size() > MAX_KEY_FIGURES
+                ? text.keyFigures().subList(0, MAX_KEY_FIGURES) : text.keyFigures();
+        for (PdfNarrative.KeyFigure f : shown) {
+            DeviceRgb bg = row++ % 2 == 0 ? ROW_ALTERNATE_COLOR : new DeviceRgb(255, 255, 255);
+            Cell label = new Cell().setBorder(Border.NO_BORDER).setBackgroundColor(bg).setPaddingTop(3).setPaddingBottom(3)
+                    .setPaddingLeft(7).setPaddingRight(4);
+            label.add(new Paragraph(f.label()).setFontSize(9).setMultipliedLeading(1.1f));
+            if (f.note() != null && !f.note().isBlank()) {
+                label.add(new Paragraph(f.note()).setFontSize(7.5f).setFontColor(INK_2).setMultipliedLeading(1.1f).setMarginTop(0));
+            }
+            figures.addCell(label);
+            figures.addCell(new Cell().setBorder(Border.NO_BORDER).setBackgroundColor(bg).setPaddingTop(3).setPaddingBottom(3)
+                    .setPaddingRight(7).setVerticalAlignment(VerticalAlignment.MIDDLE)
+                    .add(new Paragraph(f.value()).setFont(bold).setFontSize(11).setTextAlignment(TextAlignment.RIGHT)));
+        }
+        right.add(figures);
+
+        right.add(sideHeading("Contents"));
+        Table toc = new Table(UnitValue.createPercentArray(new float[] {86, 14})).useAllAvailableWidth();
+        for (Entry e : entries) {
+            Integer page = known == null ? null : known.pages().get(e.key());
+            String num = page == null ? "-" : Integer.toString(page);
+            Link link = new Link(e.title(), PdfAction.createGoTo(e.key()));
+            float size = e.level() == 0 ? 9.5f : 8.5f;
+            Paragraph t = new Paragraph().add(link).setFontSize(size)
+                    .setFontColor(e.level() == 0 ? INK : INK_2)
+                    .setPaddingLeft(e.level() * 12).setMultipliedLeading(1.05f);
+            if (e.level() == 0) t.setFont(bold);
+            float top = e.level() == 0 ? 3 : 1.5f;
+            toc.addCell(new Cell().setBorder(Border.NO_BORDER).setBorderBottom(new SolidBorder(BORDER_COLOR, 0.4f))
+                    .setPaddingTop(top).setPaddingBottom(1.5f).add(t));
+            toc.addCell(new Cell().setBorder(Border.NO_BORDER).setBorderBottom(new SolidBorder(BORDER_COLOR, 0.4f))
+                    .setPaddingTop(top).setPaddingBottom(1.5f)
+                    .add(new Paragraph().add(new Link(num, PdfAction.createGoTo(e.key()))).setFontSize(size)
+                            .setTextAlignment(TextAlignment.RIGHT).setFontColor(INK_2).setMultipliedLeading(1.05f)));
+        }
+        right.add(toc);
+        columns.addCell(right);
+        document.add(columns);
+    }
+
+    private Paragraph sideHeading(String text) {
+        return new Paragraph(text).setFont(bold).setFontSize(10.5f).setFontColor(SUBSECTION_COLOR)
+                .setBorderBottom(new SolidBorder(SUBSECTION_COLOR, 1)).setPaddingBottom(2).setMarginBottom(4).setMarginTop(0);
+    }
+
+    // ===== Inputs and assumptions =====
+
+    /** A rate row of the assumptions table: the plan's rate for one item type, in plain words. */
+    private record RateRow(ItemType type, String group, String label, String note) {}
+
+    private static final List<RateRow> RATE_ROWS = List.of(
+            new RateRow(ItemType.NON_QUALIFIED, "Growth of assets", "Taxable accounts", "Brokerage and other non-qualified investments"),
+            new RateRow(ItemType.QUALIFIED, "Growth of assets", "Retirement accounts", "401(k), IRA and other pre-tax accounts"),
+            new RateRow(ItemType.ROTH, "Growth of assets", "Roth accounts", "Roth IRA and Roth 401(k)"),
+            new RateRow(ItemType.CASH, "Growth of assets", "Cash", "Checking, savings and money market"),
+            new RateRow(ItemType.REAL_ESTATE, "Growth of assets", "Real estate", "Property value"),
+            new RateRow(ItemType.LIFE_INSURANCE_CASH, "Growth of assets", "Life insurance cash value", "Policies without an illustration loaded"),
+            new RateRow(ItemType.INCOME, "Yearly increases", "Wages", "Each income entry, year on year"),
+            new RateRow(ItemType.EXPENSE, "Yearly increases", "Living expenses", "Each expense entry; also the inflation behind charts in today's dollars"),
+            new RateRow(ItemType.HEALTH_PREMIUM, "Yearly increases", "Health premiums", "Pre-Medicare cover and Medicare plan premiums"),
+            new RateRow(ItemType.SOCIAL_SECURITY_BENEFITS, "Yearly increases", "Social Security", "Cost-of-living adjustment on benefits"),
+            new RateRow(ItemType.QUALIFIED_CONTRIBUTION, "Yearly increases", "Pre-tax contributions", "401(k) and IRA contribution entries"),
+            new RateRow(ItemType.ROTH_CONTRIBUTION, "Yearly increases", "Roth contributions", "Roth contribution entries"),
+            new RateRow(ItemType.ONE_OFF_PROCEEDS, "Yearly increases", "One-off proceeds", "Lump sums set as entries"),
+            new RateRow(ItemType.MORTGAGE, "Borrowing", "Mortgage interest", "On the outstanding balance"),
+            new RateRow(ItemType.MORTGAGE_REPAYMENT, "Borrowing", "Extra mortgage payments", "Extra principal entries, year on year"));
+
+    private void addInputsAndAssumptionsSection(Document document, FinancialPlanInputs inputs, int firstYear,
+                                                Map<String, Integer> pages) {
+        document.add(title("Inputs and Assumptions"));
+        mark(document, pages, SEC_INPUTS, "Inputs and assumptions");
+        document.add(subtitle("The people, entries and yearly rates the projection is built from. Amounts are in dollars "
+                + "of the year they apply to."));
+
         if (!inputs.persons().isEmpty()) {
-            addInputSubsectionHeader(document, "Persons");
-            Table personsTable = new Table(UnitValue.createPercentArray(new float[]{2f, 1f, 1f}));
-            personsTable.setWidth(UnitValue.createPercentValue(60));
-            personsTable.setFontSize(9);
-
-            addTableHeader(personsTable, "Name", "Year of Birth", "Current Age");
-            int rowNum = 0;
+            document.add(subsection("People"));
+            Table t = table(new float[] {2f, 1f, 1f}, 40, 9);
+            TextAlignment[] a = aligns("lrr");
+            headers(t, new String[] {"Name", "Born", "Age in " + firstYear}, a);
             for (Person person : inputs.persons()) {
-                addInputRow(personsTable, rowNum++, person.name(),
-                        String.valueOf(person.yearOfBirth()),
-                        String.valueOf(person.getCurrentAge()));
+                row(t, a, person.name(), String.valueOf(person.yearOfBirth()), String.valueOf(person.getAgeInYear(firstYear)));
             }
-            document.add(personsTable);
-            document.add(new Paragraph("\n"));
+            document.add(t);
         }
 
-        // Income Section
-        List<FinancialEntry> incomeEntries = filterEntriesByType(inputs.entries(), ItemType.INCOME);
-        List<FinancialEntry> oneOffProceedsEntries = filterEntriesByType(inputs.entries(), ItemType.ONE_OFF_PROCEEDS);
-        if (!incomeEntries.isEmpty() || !oneOffProceedsEntries.isEmpty()) {
-            addInputSubsectionHeader(document, "Income");
-            Table incomeTable = createEntriesTable();
-            int rowNum = 0;
-            for (FinancialEntry entry : incomeEntries) {
-                addEntryRow(incomeTable, rowNum++, entry);
-            }
-            for (FinancialEntry entry : oneOffProceedsEntries) {
-                addEntryRow(incomeTable, rowNum++, entry);
-            }
-            document.add(incomeTable);
-            document.add(new Paragraph("\n"));
+        List<FinancialEntry> income = filterEntriesByTypes(inputs.entries(), ItemType.INCOME, ItemType.ONE_OFF_PROCEEDS);
+        if (!income.isEmpty()) {
+            document.add(subsection("Income"));
+            document.add(entriesTable(income, "Source", true));
         }
 
-        // Expenses Section
-        List<FinancialEntry> expenseEntries = filterEntriesByType(inputs.entries(), ItemType.EXPENSE);
-        if (!expenseEntries.isEmpty()) {
-            addInputSubsectionHeader(document, "Expenses");
-            Table expenseTable = createEntriesTable();
-            int rowNum = 0;
-            for (FinancialEntry entry : expenseEntries) {
-                addEntryRow(expenseTable, rowNum++, entry);
-            }
-            document.add(expenseTable);
-            document.add(new Paragraph("\n"));
+        List<FinancialEntry> expenses = filterEntriesByTypes(inputs.entries(), ItemType.EXPENSE);
+        if (!expenses.isEmpty()) {
+            document.add(subsection("Expenses"));
+            document.add(entriesTable(expenses, "Description", false));
         }
 
-        // Assets Section
-        List<FinancialEntry> assetEntries = filterEntriesByTypes(inputs.entries(),
-                ItemType.QUALIFIED, ItemType.NON_QUALIFIED, ItemType.ROTH, ItemType.CASH,
-                ItemType.REAL_ESTATE, ItemType.LIFE_INSURANCE_BENEFIT);
-        if (!assetEntries.isEmpty()) {
-            addInputSubsectionHeader(document, "Assets");
-            Table assetTable = createAssetEntriesTable();
-            int rowNum = 0;
-            for (FinancialEntry entry : assetEntries) {
-                addAssetEntryRow(assetTable, rowNum++, entry);
-            }
-            document.add(assetTable);
-            document.add(new Paragraph("\n"));
+        List<FinancialEntry> assets = filterEntriesByTypes(inputs.entries(),
+                ItemType.QUALIFIED, ItemType.NON_QUALIFIED, ItemType.ROTH, ItemType.CASH, ItemType.REAL_ESTATE,
+                ItemType.LIFE_INSURANCE_CASH);
+        if (!assets.isEmpty()) {
+            document.add(subsection("Assets"));
+            document.add(assetsTable(assets, firstYear));
+            document.add(note("Balances from the finance aggregator are its latest reads, each dated in the As of column and "
+                    + "grown at its rate to 31 December " + firstYear + ", which is the figure the projection starts from. "
+                    + "A dash is a hand-entered figure."));
         }
 
-        // Mortgage Section
-        List<FinancialEntry> mortgageEntries = filterEntriesByTypes(inputs.entries(),
-                ItemType.MORTGAGE, ItemType.MORTGAGE_REPAYMENT);
-        if (!mortgageEntries.isEmpty()) {
-            addInputSubsectionHeader(document, "Mortgage");
-            Table mortgageTable = new Table(UnitValue.createPercentArray(new float[]{2f, 1.5f, 1.5f, 1.5f, 1f, 1f}));
-            mortgageTable.setWidth(UnitValue.createPercentValue(80));
-            mortgageTable.setFontSize(9);
-
-            addTableHeader(mortgageTable, "Type", "Amount", "Annual Payment", "Description", "Start Year", "End Year");
-            int rowNum = 0;
-            for (FinancialEntry entry : mortgageEntries) {
-                boolean isMortgage = entry.item() == ItemType.MORTGAGE;
-                addInputRow(mortgageTable, rowNum++,
-                        isMortgage ? "Mortgage Balance" : "Extra Principal",
-                        formatCurrency(entry.value()),
-                        isMortgage ? formatCurrency(entry.annualPayment()) : "-",
-                        entry.description() != null ? entry.description() : "-",
-                        String.valueOf(entry.startYear()),
-                        String.valueOf(entry.endYear()));
+        List<FinancialEntry> mortgage = filterEntriesByTypes(inputs.entries(), ItemType.MORTGAGE, ItemType.MORTGAGE_REPAYMENT);
+        if (!mortgage.isEmpty()) {
+            document.add(subsection("Mortgage"));
+            Table t = table(new float[] {1.2f, 2.6f, 1.3f, 1.3f, 0.8f, 0.8f}, 75, 9);
+            TextAlignment[] a = aligns("llrrrr");
+            headers(t, new String[] {"Person", "Loan", "Balance", "Annual payment", "From", "To"}, a);
+            for (FinancialEntry e : mortgage) {
+                boolean isMortgage = e.item() == ItemType.MORTGAGE;
+                row(t, a, dash(e.name()), (isMortgage ? "" : "Extra principal, ") + dash(e.description()),
+                        formatCurrency(e.value()), isMortgage ? formatCurrency(e.annualPayment()) : "-",
+                        String.valueOf(e.startYear()), String.valueOf(e.endYear()));
             }
-            document.add(mortgageTable);
-            document.add(new Paragraph("\n"));
+            document.add(t);
         }
 
-        // Social Security Section
-        List<FinancialEntry> ssEntries = filterEntriesByType(inputs.entries(), ItemType.SOCIAL_SECURITY_BENEFITS);
-        if (!ssEntries.isEmpty()) {
-            addInputSubsectionHeader(document, "Social Security Benefits");
-            Table ssTable = createEntriesTable();
-            int rowNum = 0;
-            for (FinancialEntry entry : ssEntries) {
-                addEntryRow(ssTable, rowNum++, entry);
-            }
-            document.add(ssTable);
-            document.add(new Paragraph("\n"));
+        List<FinancialEntry> ss = filterEntriesByTypes(inputs.entries(), ItemType.SOCIAL_SECURITY_BENEFITS);
+        if (!ss.isEmpty()) {
+            document.add(subsection("Social Security Benefits"));
+            document.add(entriesTable(ss, "Description", false));
         }
 
-        // Contributions Section
-        List<FinancialEntry> contribEntries = filterEntriesByTypes(inputs.entries(),
-                ItemType.ROTH_CONTRIBUTION, ItemType.QUALIFIED_CONTRIBUTION, ItemType.LIFE_INSURANCE_CONTRIBUTION);
-        if (!contribEntries.isEmpty()) {
-            addInputSubsectionHeader(document, "Contributions");
-            Table contribTable = createAssetEntriesTable();
-            int rowNum = 0;
-            for (FinancialEntry entry : contribEntries) {
-                addAssetEntryRow(contribTable, rowNum++, entry);
-            }
-            document.add(contribTable);
-            document.add(new Paragraph("\n"));
+        List<FinancialEntry> contributions = filterEntriesByTypes(inputs.entries(),
+                ItemType.ROTH_CONTRIBUTION, ItemType.QUALIFIED_CONTRIBUTION);
+        if (!contributions.isEmpty()) {
+            document.add(subsection("Contributions"));
+            document.add(entriesTable(contributions, "Description", true));
         }
 
-        // Rate Assumptions Section
         if (!inputs.percentageRates().isEmpty()) {
-            addInputSubsectionHeader(document, "Rate Assumptions");
-            Table ratesTable = new Table(UnitValue.createPercentArray(new float[]{3f, 1f}));
-            ratesTable.setWidth(UnitValue.createPercentValue(50));
-            ratesTable.setFontSize(9);
-
-            addTableHeader(ratesTable, "Item Type", "Annual Rate");
-            int rowNum = 0;
-            for (Map.Entry<ItemType, Double> rate : inputs.percentageRates().entrySet()) {
-                String rateLabel = formatRateLabel(rate.getKey());
-                addInputRow(ratesTable, rowNum++, rateLabel, String.format("%.2f%%", rate.getValue()));
-            }
-            document.add(ratesTable);
-            document.add(new Paragraph("\n"));
+            document.add(subsection("Rate Assumptions"));
+            document.add(ratesTable(inputs.percentageRates()));
         }
 
-        // Tax Assumptions (informational)
-        addInputSubsectionHeader(document, "Tax Calculation Notes");
-        Paragraph taxNotes = new Paragraph()
-                .setFontSize(9)
-                .add("- Federal and State income taxes are calculated based on taxable income\n")
-                .add("- Social Security and Medicare taxes apply to earned income\n")
-                .add("- Capital gains taxes apply to investment withdrawals from non-qualified accounts\n")
-                .add("- RMD (Required Minimum Distribution) applies to qualified accounts after age 73");
-        document.add(taxNotes);
+        document.add(subsection("How Taxes Are Figured"));
+        String[] lines = {
+                "Federal and state income tax on each year's taxable income, at the brackets and standard deduction of the "
+                        + "filing status and state of residence.",
+                "Social Security and Medicare payroll taxes on wages.",
+                "Capital gains tax on the gain in withdrawals from taxable accounts.",
+                "Required minimum distributions from retirement accounts from age 73, taxed as income."
+        };
+        for (String line : lines) {
+            document.add(new Paragraph("•  " + line).setFontSize(9).setMultipliedLeading(1.3f).setMarginBottom(2));
+        }
     }
 
-    private void addNetWorthProjectionsSection(Document document, YearlySummary[] summaries) throws IOException {
-        PdfFont boldFont = PdfFontFactory.createFont("Helvetica-Bold");
+    /** Person, description, annual amount and years, with the item type shown where the rows mix types. */
+    private Table entriesTable(List<FinancialEntry> entries, String descriptionHeader, boolean withType) {
+        Table t = withType ? table(new float[] {1.2f, 1.6f, 2.6f, 1.3f, 0.8f, 0.8f}, 80, 9)
+                : table(new float[] {1.2f, 3.4f, 1.4f, 0.8f, 0.8f}, 70, 9);
+        TextAlignment[] a = aligns(withType ? "lllrrr" : "llrrr");
+        headers(t, withType ? new String[] {"Person", "Type", descriptionHeader, "Annual amount", "From", "To"}
+                : new String[] {"Person", descriptionHeader, "Annual amount", "From", "To"}, a);
+        for (FinancialEntry e : entries) {
+            if (withType) {
+                row(t, a, dash(e.name()), formatItemType(e.item()), dash(e.description()), formatCurrency(e.value()),
+                        String.valueOf(e.startYear()), String.valueOf(e.endYear()));
+            } else {
+                row(t, a, dash(e.name()), dash(e.description()), formatCurrency(e.value()),
+                        String.valueOf(e.startYear()), String.valueOf(e.endYear()));
+            }
+        }
+        return t;
+    }
 
-        // Title
-        Paragraph title = new Paragraph("Net Worth Projections")
-                .setFont(boldFont)
-                .setFontSize(22)
-                .setTextAlignment(TextAlignment.CENTER)
-                .setMarginBottom(25);
-        document.add(title);
+    private static final List<ItemType> ASSET_ORDER = List.of(ItemType.CASH, ItemType.NON_QUALIFIED, ItemType.QUALIFIED,
+            ItemType.ROTH, ItemType.LIFE_INSURANCE_CASH, ItemType.REAL_ESTATE);
 
-        // Add the chart first
-        Image chartImage = createNetWorthChart(summaries);
-        chartImage.setHorizontalAlignment(HorizontalAlignment.CENTER);
-        chartImage.setMarginBottom(20);
-        document.add(chartImage);
+    /** Balances by person, then kind, largest first; the capture date in its own column; a total at the foot. */
+    private Table assetsTable(List<FinancialEntry> assets, int firstYear) {
+        List<FinancialEntry> sorted = new ArrayList<>(assets);
+        sorted.sort(Comparator.comparing((FinancialEntry e) -> e.name() == null ? "" : e.name())
+                .thenComparingInt(e -> ASSET_ORDER.indexOf(e.item()))
+                .thenComparing(Comparator.comparingInt(FinancialEntry::value).reversed()));
+        int lastEnd = 0;
+        for (FinancialEntry e : assets) lastEnd = Math.max(lastEnd, e.endYear());
 
-        // Page break between chart and table
+        Table t = table(new float[] {1.1f, 3.4f, 1.6f, 1.3f, 1.2f}, 100, 9);
+        TextAlignment[] a = aligns("lllrr");
+        headers(t, new String[] {"Person", "Account", "Type", "Balance", "As of"}, a);
+        Map<String, Integer> smallCount = new LinkedHashMap<>();
+        for (FinancialEntry e : sorted) if (isSmall(e)) smallCount.merge(dash(e.name()), 1, Integer::sum);
+        double total = 0;
+        Map<String, Double> folded = new LinkedHashMap<>();
+        for (int i = 0; i < sorted.size(); i++) {
+            FinancialEntry e = sorted.get(i);
+            String person = dash(e.name());
+            total += e.value();
+            if (isSmall(e) && smallCount.get(person) >= 2) {
+                folded.merge(person, (double) e.value(), Double::sum);
+            } else {
+                String account = dash(e.description());
+                if (e.startYear() > firstYear) account += " (from " + e.startYear() + ")";
+                if (e.endYear() < lastEnd) account += " (to " + e.endYear() + ")";
+                row(t, a, person, account, formatItemType(e.item()), formatCurrency(e.value()), asOf(e.asOf()));
+            }
+            boolean personEnds = i == sorted.size() - 1 || !dash(sorted.get(i + 1).name()).equals(person);
+            if (personEnds && folded.containsKey(person)) {
+                row(t, a, person, "Other small accounts (" + smallCount.get(person) + ")", "Under " + formatCurrency(SMALL_BALANCE) + " each",
+                        formatCurrency(folded.get(person)), "-");
+            }
+        }
+        totalRow(t, a, "Total", "", "", formatCurrency(total), "");
+        return t;
+    }
+
+    /** Balances under this fold into one line per person on the inputs page. */
+    static final int SMALL_BALANCE = 1_000;
+
+    private static boolean isSmall(FinancialEntry e) {
+        return Math.abs(e.value()) < SMALL_BALANCE;
+    }
+
+    private static String asOf(String iso) {
+        if (iso == null || iso.isBlank()) return "-";
+        try {
+            return LocalDate.parse(iso).format(AS_OF);
+        } catch (RuntimeException e) {
+            return iso;
+        }
+    }
+
+    private Table ratesTable(Map<ItemType, Double> rates) {
+        Table t = table(new float[] {2.2f, 0.9f, 4.4f}, 85, 9);
+        TextAlignment[] a = aligns("lrl");
+        headers(t, new String[] {"Assumption", "Per year", "Applies to"}, a);
+        Set<ItemType> shown = new LinkedHashSet<>();
+        String group = null;
+        for (RateRow r : RATE_ROWS) {
+            Double v = rates.get(r.type());
+            if (v == null) continue;
+            if (r.type() == ItemType.MORTGAGE_REPAYMENT && v == 0) { shown.add(r.type()); continue; }
+            if (!r.group().equals(group)) {
+                group = r.group();
+                groupRow(t, 3, group);
+            }
+            row(t, a, r.label(), pct(v), r.note());
+            shown.add(r.type());
+        }
+        boolean other = false;
+        for (Map.Entry<ItemType, Double> e : rates.entrySet()) {
+            if (shown.contains(e.getKey()) || e.getValue() == null) continue;
+            if (!other) { groupRow(t, 3, "Other"); other = true; }
+            row(t, a, humanize(e.getKey().name()), pct(e.getValue()), "");
+        }
+        return t;
+    }
+
+    static String pct(double v) {
+        String s = String.format(Locale.US, "%.2f", v);
+        s = s.replaceAll("0+$", "").replaceAll("\\.$", "");
+        return s + "%";
+    }
+
+    private static String humanize(String enumName) {
+        String s = enumName.toLowerCase(Locale.ROOT).replace('_', ' ');
+        return Character.toUpperCase(s.charAt(0)) + s.substring(1);
+    }
+
+    private static String dash(String s) {
+        return s == null || s.isBlank() ? "-" : s;
+    }
+
+    // ===== Projections: the chart pages and the summary table =====
+
+    private void addProjectionsSection(Document document, YearlySummary[] summaries, FinancialPlanInputs inputs,
+                                       PdfNarrative text, BufferedImage assetsImage, BufferedImage cashFlowImage,
+                                       BufferedImage estateImage, Map<String, Integer> pages) throws IOException {
+        YearlySummary first = summaries[0];
+        YearlySummary last = summaries[summaries.length - 1];
+        double deflateRate = deflateRate(inputs);
+        double lastDeflator = PlanCharts.deflator(deflateRate, first.year(), last.year());
+        String dollars = PlanCharts.dollars(deflateRate, first.year());
+        String dollarsNote = deflateRate > 0
+                ? String.format("Charts are in %d dollars: later years are brought back at the %s a year the plan uses "
+                        + "for living expenses. The tables that follow stay in nominal dollars.", first.year(), pct(deflateRate))
+                : "Charts and tables are in nominal dollars, the amounts of each year as the plan's rates compound "
+                        + "them, not adjusted for inflation.";
+
+        document.add(title("Assets Over Time"));
+        mark(document, pages, SEC_PROJECTIONS, "Projections", "Assets over time");
+        document.add(insight(facts.assetsInsight()));
+        document.add(subtitle(String.format("Net worth %s in %d and %s in %d. ", PlanCharts.money(first.netWorth()), first.year(),
+                PlanCharts.money(last.netWorth() / lastDeflator), last.year()) + dollarsNote));
+        document.add(fit(toImage(assetsImage), text.assetsChart() != null ? 300 : 360));
+        document.add(legend(PlanCharts.assetsKeys(summaries)));
+        chartNote(document, text.assetsChart(), "Assets by type at year end, " + dollars + ". Each band is one kind of "
+                + "account; the top of the stack is total assets. Hairlines mark the events that shape the curve.");
         document.add(new AreaBreak(AreaBreakType.NEXT_PAGE));
 
-        // Add table title
-        Paragraph tableTitle = new Paragraph("Net Worth Projections - Summary Table")
-                .setFont(boldFont)
-                .setFontSize(18)
-                .setTextAlignment(TextAlignment.CENTER)
-                .setMarginBottom(20);
-        document.add(tableTitle);
+        document.add(title("Cash Flow"));
+        mark(document, pages, SEC_CASH_FLOW, "Cash flow");
+        document.add(insight(facts.cashFlowInsight()));
+        document.add(subtitle("What each year costs, and the wages and Social Security that pay for it, " + dollars + "."));
+        document.add(fit(toImage(cashFlowImage), text.cashFlowChart() != null ? 310 : 360));
+        document.add(legend(PlanCharts.cashFlowKeys(summaries)));
+        chartNote(document, text.cashFlowChart(), "Bars are what the year costs; the line is what wages and Social Security bring in. "
+                + "Where the bars rise above the line, withdrawals from the accounts cover the difference; "
+                + "a shaded year could not be covered at all.");
+        document.add(new AreaBreak(AreaBreakType.NEXT_PAGE));
 
-        // Build list of years at 5-year intervals for the table
-        List<YearlySummary> projectionYears = new ArrayList<>();
+        if (estateImage != null) {
+            YearlySummary[] window = PlanCharts.estateWindow(summaries);
+            int windowEnd = window[window.length - 1].year();
+            boolean withPolicies = inputs != null && !inputs.lifePolicies().isEmpty();
+            document.add(title("Estate for Heirs"));
+            mark(document, pages, SEC_ESTATE, "Estate for heirs");
+            if (facts.estateInsight() != null) document.add(insight(facts.estateInsight()));
+            document.add(subtitle(String.format("Net worth, and what the heirs would inherit if both insured people died that "
+                    + "year, %d to %d, %s. The chart stops at %d years: by then the policies add little to net worth.",
+                    first.year(), windowEnd, dollars, PlanCharts.ESTATE_YEARS)));
+            document.add(fit(toImage(estateImage), text.estateChart() != null ? 308 : 360));
+            document.add(legend(PlanCharts.estateKeys(summaries)));
+            chartNote(document, text.estateChart(), "Above, the dark line is the household's net worth and the blue line the "
+                    + "estate: net worth less the cash value of the policies on both lives, plus every death benefit. Below, "
+                    + "what the policies on each life add. " + (withPolicies ? "The next page states the assumptions." : ""));
+            document.add(new AreaBreak(AreaBreakType.NEXT_PAGE));
+            if (withPolicies) {
+                addEstateAssumptions(document, inputs, summaries, pages);
+                document.add(new AreaBreak(AreaBreakType.NEXT_PAGE));
+            }
+        }
+
+        document.add(title("Summary Table"));
+        mark(document, pages, SEC_SUMMARY_TABLE, "Summary table");
+        if (text.tables() != null) {
+            document.add(subtitle(text.tables()));
+        } else {
+            document.add(subtitle("Net worth, each kind of asset and the mortgage at five-year intervals, in nominal dollars. "
+                    + "The pages that follow show every year."));
+        }
+        document.add(summaryTable(summaries));
+    }
+
+    /** The rule and the tax treatment as prose, the policies as a table, then what the figure leaves out. */
+    private void addEstateAssumptions(Document document, FinancialPlanInputs inputs, YearlySummary[] summaries,
+                                      Map<String, Integer> pages) {
+        document.add(title("Estate for Heirs: Assumptions"));
+        mark(document, pages, SEC_ESTATE_ASSUMPTIONS, "Estate assumptions");
+        List<String> rules = LifeAssumptions.rules();
+        for (String line : rules.subList(0, 2)) document.add(prose(line));
+        document.add(subsection("Policies"));
+        Table t = table(new float[] {1.6f, 1f, 0.9f, 1.3f, 1.1f, 4.2f}, 100, 9);
+        TextAlignment[] a = aligns("lllrrl");
+        headers(t, new String[] {"Policy", "Insured", "Kind", "Death benefit", "Years", "Basis"}, a);
+        for (LifeAssumptions.Row r : LifeAssumptions.rows(inputs.lifePolicies(), summaries)) {
+            row(t, a, r.policy(), r.insured(), r.kind(), r.cover(), r.years(), r.basis());
+        }
+        document.add(t.setMarginBottom(12));
+        document.add(prose(rules.get(2)));
+    }
+
+    private Paragraph prose(String text) {
+        return new Paragraph(text).setFontSize(10).setMultipliedLeading(1.35f).setMarginBottom(8)
+                .setMaxWidth(700).setTextAlignment(TextAlignment.JUSTIFIED);
+    }
+
+    private Table summaryTable(YearlySummary[] summaries) {
+        List<YearlySummary> years = new ArrayList<>();
         int startYear = summaries[0].year();
-
-        for (int i = 0; i < summaries.length; i++) {
-            int yearOffset = summaries[i].year() - startYear;
-            if (yearOffset % 5 == 0) {
-                projectionYears.add(summaries[i]);
-            }
-        }
-        // Always include the last year if not already included
+        for (YearlySummary s : summaries) if ((s.year() - startYear) % 5 == 0) years.add(s);
         YearlySummary lastSummary = summaries[summaries.length - 1];
-        if (!projectionYears.contains(lastSummary)) {
-            projectionYears.add(lastSummary);
+        if (!years.contains(lastSummary)) years.add(lastSummary);
+
+        int columnCount = 1 + years.size();
+        float[] widths = new float[columnCount];
+        widths[0] = 3f;
+        for (int i = 1; i < columnCount; i++) widths[i] = 1f;
+        Table table = table(widths, 100, 7.5f);
+        table.addHeaderCell(th("Nominal dollars", TextAlignment.LEFT));
+        for (YearlySummary s : years) {
+            table.addHeaderCell(th(s.year() + "\n+" + (s.year() - startYear) + " yrs", TextAlignment.RIGHT));
         }
+        Set<String> names = new LinkedHashSet<>();
+        for (YearlySummary s : summaries) if (s != null && s.individualSummaries() != null) names.addAll(s.individualSummaries().keySet());
+        YearlySummary[] shown = years.toArray(new YearlySummary[0]);
+        for (String name : names) addAgeRow(table, name, shown);
 
-        // Create table
-        int columnCount = 1 + projectionYears.size();
-        float[] columnWidths = new float[columnCount];
-        columnWidths[0] = 3f;
-        for (int i = 1; i < columnCount; i++) {
-            columnWidths[i] = 1f;
-        }
-
-        Table table = new Table(UnitValue.createPercentArray(columnWidths));
-        table.setWidth(UnitValue.createPercentValue(100));
-        table.setFontSize(7);  // Same as cash flow table
-
-        // Header row with years and offset indicator (same style as cash flow table)
-        Cell headerCell = new Cell()
-                .add(new Paragraph("Item"))
-                .setBackgroundColor(PRIMARY_COLOR)
-                .setFontColor(ColorConstants.WHITE)
-                .setTextAlignment(TextAlignment.CENTER)
-                .setPadding(6)
-                .setBold();
-        table.addHeaderCell(headerCell);
-
-        for (YearlySummary summary : projectionYears) {
-            int yearsOffset = summary.year() - startYear;
-            String headerText = summary.year() + "\n(+" + yearsOffset + " yrs)";
-            Cell yearCell = new Cell()
-                    .add(new Paragraph(headerText))
-                    .setBackgroundColor(PRIMARY_COLOR)
-                    .setFontColor(ColorConstants.WHITE)
-                    .setTextAlignment(TextAlignment.CENTER)
-                    .setPadding(6)
-                    .setBold();
-            table.addHeaderCell(yearCell);
-        }
-
-        // Net Worth section (moved to top)
-        addProjectionSectionHeader(table, "NET WORTH", columnCount);
-        addProjectionSummaryRow(table, "NET WORTH", projectionYears, YearlySummary::netWorth);
-
-        // Assets section
-        addProjectionSectionHeader(table, "ASSETS", columnCount);
-        int rowNum = 0;
-        addProjectionRow(table, "Qualified Assets", projectionYears, YearlySummary::qualifiedAssets, rowNum++);
-        addProjectionRow(table, "Non-Qualified Assets", projectionYears, YearlySummary::nonQualifiedAssets, rowNum++);
-        addProjectionRow(table, "Roth Assets", projectionYears, YearlySummary::rothAssets, rowNum++);
-        addProjectionRow(table, "Cash", projectionYears, YearlySummary::cash, rowNum++);
-        addProjectionRow(table, "Real Estate", projectionYears, YearlySummary::realEstate, rowNum++);
-        addProjectionRow(table, "Life Insurance Benefits", projectionYears, YearlySummary::lifeInsuranceBenefits, rowNum++);
-        addProjectionRow(table, "Life Insurance Cash Value", projectionYears, YearlySummary::lifeInsuranceCash, rowNum++);
-        addProjectionSummaryRow(table, "TOTAL ASSETS", projectionYears, YearlySummary::totalAssets);
-
-        // Liabilities section
-        addProjectionSectionHeader(table, "LIABILITIES", columnCount);
-        addProjectionRow(table, "Outstanding Mortgage", projectionYears, YearlySummary::mortgageBalance, rowNum++);
-        addProjectionSummaryRow(table, "TOTAL LIABILITIES", projectionYears, YearlySummary::mortgageBalance);
-
-        document.add(table);
-    }
-
-    private Image createNetWorthChart(YearlySummary[] summaries) throws IOException {
-        // Create dataset for stacked area chart (assets)
-        DefaultTableXYDataset assetDataset = new DefaultTableXYDataset();
-
-        XYSeries qualifiedSeries = new XYSeries("Qualified", false, false);
-        XYSeries nonQualifiedSeries = new XYSeries("Non-Qualified", false, false);
-        XYSeries rothSeries = new XYSeries("Roth", false, false);
-        XYSeries cashSeries = new XYSeries("Cash", false, false);
-        XYSeries realEstateSeries = new XYSeries("Real Estate", false, false);
-        XYSeries lifeInsuranceSeries = new XYSeries("Life Insurance", false, false);
-        XYSeries lifeInsuranceCashSeries = new XYSeries("Life Ins. Cash Value", false, false);
-
-        for (YearlySummary summary : summaries) {
-            int year = summary.year();
-            qualifiedSeries.add(year, summary.qualifiedAssets());
-            nonQualifiedSeries.add(year, summary.nonQualifiedAssets());
-            rothSeries.add(year, summary.rothAssets());
-            cashSeries.add(year, summary.cash());
-            realEstateSeries.add(year, summary.realEstate());
-            lifeInsuranceSeries.add(year, summary.lifeInsuranceBenefits());
-            lifeInsuranceCashSeries.add(year, summary.lifeInsuranceCash());
-        }
-
-        assetDataset.addSeries(qualifiedSeries);
-        assetDataset.addSeries(nonQualifiedSeries);
-        assetDataset.addSeries(rothSeries);
-        assetDataset.addSeries(cashSeries);
-        assetDataset.addSeries(realEstateSeries);
-        assetDataset.addSeries(lifeInsuranceSeries);
-        assetDataset.addSeries(lifeInsuranceCashSeries);
-
-        // Create dataset for line chart (liabilities and net worth)
-        DefaultTableXYDataset lineDataset = new DefaultTableXYDataset();
-
-        XYSeries liabilitiesSeries = new XYSeries("Liabilities", false, false);
-        XYSeries netWorthSeries = new XYSeries("Net Worth", false, false);
-
-        for (YearlySummary summary : summaries) {
-            int year = summary.year();
-            liabilitiesSeries.add(year, summary.mortgageBalance());
-            netWorthSeries.add(year, summary.netWorth());
-        }
-
-        lineDataset.addSeries(liabilitiesSeries);
-        lineDataset.addSeries(netWorthSeries);
-
-        // Create axes with larger fonts
-        NumberAxis domainAxis = new NumberAxis("Year");
-        domainAxis.setStandardTickUnits(NumberAxis.createIntegerTickUnits());
-        domainAxis.setAutoRangeIncludesZero(false);
-        domainAxis.setLabelFont(new Font("SansSerif", Font.BOLD, 18));
-        domainAxis.setTickLabelFont(new Font("SansSerif", Font.PLAIN, 16));
-        // Remove commas from year labels
-        domainAxis.setNumberFormatOverride(new java.text.DecimalFormat("0"));
-
-        NumberAxis rangeAxis = new NumberAxis("Amount ($)");
-        // Format large numbers as abbreviated (e.g., $1M, $500K)
-        rangeAxis.setNumberFormatOverride(new java.text.NumberFormat() {
-            @Override
-            public StringBuffer format(double number, StringBuffer toAppendTo, java.text.FieldPosition pos) {
-                if (Math.abs(number) >= 1_000_000) {
-                    return toAppendTo.append(String.format("$%.1fM", number / 1_000_000));
-                } else if (Math.abs(number) >= 1_000) {
-                    return toAppendTo.append(String.format("$%.0fK", number / 1_000));
-                } else {
-                    return toAppendTo.append(String.format("$%.0f", number));
-                }
-            }
-            @Override
-            public StringBuffer format(long number, StringBuffer toAppendTo, java.text.FieldPosition pos) {
-                return format((double) number, toAppendTo, pos);
-            }
-            @Override
-            public Number parse(String source, java.text.ParsePosition parsePosition) {
-                return null;
-            }
-        });
-        rangeAxis.setLabelFont(new Font("SansSerif", Font.BOLD, 18));
-        rangeAxis.setTickLabelFont(new Font("SansSerif", Font.PLAIN, 16));
-
-        // Create stacked area renderer for assets with semi-transparent colors
-        StackedXYAreaRenderer2 areaRenderer = new StackedXYAreaRenderer2();
-        areaRenderer.setSeriesPaint(0, new Color(46, 139, 87, 200));   // Qualified - Sea Green
-        areaRenderer.setSeriesPaint(1, new Color(65, 105, 225, 200));  // Non-Qualified - Royal Blue
-        areaRenderer.setSeriesPaint(2, new Color(255, 165, 0, 200));   // Roth - Orange
-        areaRenderer.setSeriesPaint(3, new Color(147, 112, 219, 200)); // Cash - Medium Purple
-        areaRenderer.setSeriesPaint(4, new Color(210, 105, 30, 200));  // Real Estate - Chocolate
-        areaRenderer.setSeriesPaint(5, new Color(60, 179, 113, 200));  // Life Insurance - Medium Sea Green
-        // Add outlines to area segments
-        areaRenderer.setSeriesOutlinePaint(0, new Color(46, 139, 87).darker());
-        areaRenderer.setSeriesOutlinePaint(1, new Color(65, 105, 225).darker());
-        areaRenderer.setSeriesOutlinePaint(2, new Color(255, 165, 0).darker());
-        areaRenderer.setSeriesOutlinePaint(3, new Color(147, 112, 219).darker());
-        areaRenderer.setSeriesOutlinePaint(4, new Color(210, 105, 30).darker());
-        areaRenderer.setSeriesOutlinePaint(5, new Color(60, 179, 113).darker());
-        areaRenderer.setOutline(true);
-
-        // Create the plot with stacked area dataset
-        XYPlot plot = new XYPlot(assetDataset, domainAxis, rangeAxis, areaRenderer);
-        plot.setBackgroundPaint(new Color(250, 250, 250));
-        plot.setDomainGridlinePaint(new Color(200, 200, 200));
-        plot.setRangeGridlinePaint(new Color(200, 200, 200));
-        plot.setDomainGridlineStroke(new BasicStroke(0.5f));
-        plot.setRangeGridlineStroke(new BasicStroke(0.5f));
-        plot.setOutlinePaint(Color.DARK_GRAY);
-        plot.setOutlineStroke(new BasicStroke(1.0f));
-
-        // Add line dataset as second dataset
-        plot.setDataset(1, lineDataset);
-
-        // Create line renderer for liabilities and net worth with bold lines (no markers)
-        XYLineAndShapeRenderer lineRenderer = new XYLineAndShapeRenderer(true, false);
-        // Liabilities - Bright Red
-        lineRenderer.setSeriesPaint(0, new Color(220, 20, 60));
-        lineRenderer.setSeriesStroke(0, new BasicStroke(6.0f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
-        // Net Worth - Black with bold line
-        lineRenderer.setSeriesPaint(1, Color.BLACK);
-        lineRenderer.setSeriesStroke(1, new BasicStroke(7.0f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
-
-        plot.setRenderer(1, lineRenderer);
-
-        // Set rendering order so lines appear on top of areas
-        plot.setDatasetRenderingOrder(org.jfree.chart.plot.DatasetRenderingOrder.FORWARD);
-
-        // Create the chart with legend
-        JFreeChart chart = new JFreeChart(null, JFreeChart.DEFAULT_TITLE_FONT, plot, true);
-        chart.setBackgroundPaint(Color.WHITE);
-
-        // Customize legend with larger font and markers
-        chart.getLegend().setItemFont(new Font("SansSerif", Font.BOLD, 20));
-        chart.getLegend().setBackgroundPaint(new Color(255, 255, 255, 240));
-        chart.getLegend().setFrame(new org.jfree.chart.block.BlockBorder(Color.GRAY));
-        chart.getLegend().setPadding(new org.jfree.chart.ui.RectangleInsets(12, 15, 12, 15));
-
-        // Increase legend marker size
-        org.jfree.chart.LegendItemCollection legendItems = plot.getLegendItems();
-        for (int i = 0; i < legendItems.getItemCount(); i++) {
-            org.jfree.chart.LegendItem item = legendItems.get(i);
-            item.setShapeVisible(true);
-        }
-
-        // Create the chart image at higher resolution
-        int width = 1800;
-        int height = 900;
-        BufferedImage bufferedImage = chart.createBufferedImage(width, height);
-
-        // Convert to byte array
-        ByteArrayOutputStream baos = new ByteArrayOutputStream();
-        ImageIO.write(bufferedImage, "png", baos);
-        byte[] imageBytes = baos.toByteArray();
-
-        // Create iText Image
-        return new Image(ImageDataFactory.create(imageBytes));
-    }
-
-    private Table buildTableForYears(YearlySummary[] summaries, Set<String> allNames) throws IOException {
-        // Calculate column count: 1 for row labels + years
-        int columnCount = 1 + summaries.length;
-        float[] columnWidths = new float[columnCount];
-        columnWidths[0] = 3f; // Wider first column for labels
-        for (int i = 1; i < columnCount; i++) {
-            columnWidths[i] = 1f;
-        }
-
-        Table table = new Table(UnitValue.createPercentArray(columnWidths));
-        table.setWidth(UnitValue.createPercentValue(100));
-        table.setFontSize(7);
-
-        // Header row with years
-        addHeaderRow(table, summaries);
-
-        // Age rows for each individual
-        int rowNum = 0;
-        for (String name : allNames) {
-            addAgeRow(table, name, summaries, rowNum++);
-        }
-
-        // === CASH INFLOWS SECTION ===
-        addSectionHeader(table, "CASH INFLOWS", columnCount);
-
-        // Income
-        addTotalRow(table, "Total Income", summaries, YearlySummary::totalIncome, rowNum++);
-        for (String name : allNames) {
-            addIndividualRow(table, name + " Income", summaries, name,
-                    IndividualYearlySummary::income, rowNum++);
-        }
-
-        // Withdrawals
-        addTotalRow(table, "Total RMD Withdrawals", summaries, YearlySummary::rmdWithdrawals, rowNum++);
-        for (String name : allNames) {
-            addIndividualRow(table, name + " RMD Withdrawals", summaries, name,
-                    IndividualYearlySummary::rmdWithdrawals, rowNum++);
-        }
-
-        addTotalRow(table, "Total Qualified Withdrawals", summaries, YearlySummary::qualifiedWithdrawals, rowNum++);
-        for (String name : allNames) {
-            addIndividualRow(table, name + " Qualified Withdrawals", summaries, name,
-                    IndividualYearlySummary::qualifiedWithdrawals, rowNum++);
-        }
-
-        addTotalRow(table, "Total Non-Qualified Withdrawals", summaries, YearlySummary::nonQualifiedWithdrawals, rowNum++);
-        for (String name : allNames) {
-            addIndividualRow(table, name + " Non-Qualified Withdrawals", summaries, name,
-                    IndividualYearlySummary::nonQualifiedWithdrawals, rowNum++);
-        }
-
-        addTotalRow(table, "Total Roth Withdrawals", summaries, YearlySummary::rothWithdrawals, rowNum++);
-        for (String name : allNames) {
-            addIndividualRow(table, name + " Roth Withdrawals", summaries, name,
-                    IndividualYearlySummary::rothWithdrawals, rowNum++);
-        }
-
-        addTotalRow(table, "Total Cash Withdrawals", summaries, YearlySummary::cashWithdrawals, rowNum++);
-        for (String name : allNames) {
-            addIndividualRow(table, name + " Cash Withdrawals", summaries, name,
-                    IndividualYearlySummary::cashWithdrawals, rowNum++);
-        }
-
-        // Social Security Benefits
-        addTotalRow(table, "Total Social Security Benefits", summaries, YearlySummary::totalSocialSecurity, rowNum++);
-        for (String name : allNames) {
-            addIndividualRow(table, name + " Social Security Benefits", summaries, name,
-                    IndividualYearlySummary::socialSecurityBenefits, rowNum++);
-        }
-
-        // One-off Proceeds
-        addTotalRow(table, "Total One-off Proceeds", summaries, YearlySummary::oneOffProceeds, rowNum++);
-        for (String name : allNames) {
-            addIndividualRow(table, name + " One-off Proceeds", summaries, name,
-                    IndividualYearlySummary::oneOffProceeds, rowNum++);
-        }
-
-        // Total Cash Inflows
-        addSummaryRow(table, "TOTAL CASH INFLOWS", summaries, YearlySummary::totalCashInflows, columnCount);
-
-        // === CASH OUTFLOWS SECTION ===
-        addSectionHeader(table, "CASH OUTFLOWS", columnCount);
-
-        // Expenses
-        addTotalRow(table, "Total Expenses", summaries, YearlySummary::totalExpenses, rowNum++);
-
-        // Contributions
-        addTotalRow(table, "Total Roth Contributions", summaries, YearlySummary::rothContributions, rowNum++);
-        for (String name : allNames) {
-            addIndividualRow(table, name + " Roth Contributions", summaries, name,
-                    IndividualYearlySummary::rothContributions, rowNum++);
-        }
-
-        addTotalRow(table, "Total Qualified Contributions", summaries, YearlySummary::qualifiedContributions, rowNum++);
-        for (String name : allNames) {
-            addIndividualRow(table, name + " Qualified Contributions", summaries, name,
-                    IndividualYearlySummary::qualifiedContributions, rowNum++);
-        }
-
-        addTotalRow(table, "Total Non-Qualified Contributions", summaries, YearlySummary::nonQualifiedContributions, rowNum++);
-        for (String name : allNames) {
-            addIndividualRow(table, name + " Non-Qualified Contributions", summaries, name,
-                    IndividualYearlySummary::nonQualifiedContributions, rowNum++);
-        }
-
-        // Taxes
-        addTotalRow(table, "Total Taxes", summaries, YearlySummary::totalTaxes, rowNum++);
-        addDataRow(table, "Federal Income Tax", summaries, YearlySummary::federalIncomeTax, rowNum++);
-        addDataRow(table, "State Income Tax", summaries, YearlySummary::stateIncomeTax, rowNum++);
-        addDataRow(table, "Capital Gains Tax", summaries, YearlySummary::capitalGainsTax, rowNum++);
-        addDataRow(table, "Social Security Tax", summaries, YearlySummary::socialSecurityTax, rowNum++);
-        addDataRow(table, "Medicare Tax", summaries, YearlySummary::medicareTax, rowNum++);
-
-        // Mortgage Payments
-        addTotalRow(table, "Total Mortgage Payments", summaries,
-                s -> s.mortgagePayment() + s.mortgageRepayment(), rowNum++);
-        addDataRow(table, "Mortgage Payment", summaries, YearlySummary::mortgagePayment, rowNum++);
-        addDataRow(table, "  of which Interest", summaries, YearlySummary::mortgageInterest, rowNum++);
-        addDataRow(table, "  of which Principal", summaries, YearlySummary::mortgagePrincipal, rowNum++);
-        addDataRow(table, "Mortgage Repayment (Extra Principal)", summaries, YearlySummary::mortgageRepayment, rowNum++);
-        addDataRow(table, "Health Premiums", summaries, YearlySummary::healthPremiums, rowNum++);
-        addDataRow(table, "  of which IRMAA", summaries, YearlySummary::irmaaSurcharge, rowNum++);
-
-        // Total Cash Outflows
-        addSummaryRow(table, "TOTAL CASH OUTFLOWS", summaries, YearlySummary::totalCashOutflows, columnCount);
-
-        // Deficit
-        addDataRow(table, "Deficit", summaries, YearlySummary::deficit, rowNum++);
-
-        // === ASSETS SECTION ===
+        addSummaryRow(table, "NET WORTH", years, YearlySummary::netWorth);
         addSectionHeader(table, "ASSETS", columnCount);
-
-        addTotalRow(table, "Total Qualified Assets", summaries, YearlySummary::qualifiedAssets, rowNum++);
-        for (String name : allNames) {
-            addIndividualRow(table, name + " Qualified Assets", summaries, name,
-                    IndividualYearlySummary::qualifiedAssets, rowNum++);
-        }
-
-        addTotalRow(table, "Total Non-Qualified Assets", summaries, YearlySummary::nonQualifiedAssets, rowNum++);
-        for (String name : allNames) {
-            addIndividualRow(table, name + " Non-Qualified Assets", summaries, name,
-                    IndividualYearlySummary::nonQualifiedAssets, rowNum++);
-        }
-
-        addTotalRow(table, "Total Roth Assets", summaries, YearlySummary::rothAssets, rowNum++);
-        for (String name : allNames) {
-            addIndividualRow(table, name + " Roth Assets", summaries, name,
-                    IndividualYearlySummary::rothAssets, rowNum++);
-        }
-
-        addTotalRow(table, "Total Cash", summaries, YearlySummary::cash, rowNum++);
-        addTotalRow(table, "Total Real Estate", summaries, YearlySummary::realEstate, rowNum++);
-        addTotalRow(table, "Total Life Insurance Benefits", summaries, YearlySummary::lifeInsuranceBenefits, rowNum++);
-        addTotalRow(table, "Total Life Insurance Cash Value", summaries, YearlySummary::lifeInsuranceCash, rowNum++);
-
-        // Total Assets
-        addSummaryRow(table, "TOTAL ASSETS", summaries, YearlySummary::totalAssets, columnCount);
-
-        // === LIABILITIES SECTION ===
+        addDataRow(table, "Retirement accounts (qualified)", years, YearlySummary::qualifiedAssets);
+        addDataRow(table, "Taxable accounts (non-qualified)", years, YearlySummary::nonQualifiedAssets);
+        addDataRow(table, "Roth accounts", years, YearlySummary::rothAssets);
+        addDataRow(table, "Cash", years, YearlySummary::cash);
+        addDataRow(table, "Real estate", years, YearlySummary::realEstate);
+        addDataRow(table, "Life insurance cash value", years, YearlySummary::lifeInsuranceCash);
+        addSummaryRow(table, "TOTAL ASSETS", years, YearlySummary::totalAssets);
         addSectionHeader(table, "LIABILITIES", columnCount);
-
-        addTotalRow(table, "Total Liabilities", summaries, YearlySummary::mortgageBalance, rowNum++);
-        addDataRow(table, "Outstanding Mortgage Balance", summaries, YearlySummary::mortgageBalance, rowNum++);
-
-        // === NET WORTH SECTION ===
-        addSectionHeader(table, "NET WORTH", columnCount);
-
-        addSummaryRow(table, "NET WORTH", summaries, YearlySummary::netWorth, columnCount);
-
+        addDataRow(table, "Mortgage balance", years, YearlySummary::mortgageBalance);
+        addSummaryRow(table, "TOTAL LIABILITIES", years, YearlySummary::mortgageBalance);
+        List<String> insured = PlanCharts.insuredNames(summaries);
+        if (!insured.isEmpty()) {
+            addSectionHeader(table, "ESTATE IF BOTH DIE THAT YEAR", columnCount);
+            for (String name : insured) addDataRow(table, "Death benefit in force, " + name, years, y -> y.deathBenefit(name));
+            addDataRow(table, "Less insured cash value", years, YearlySummary::totalInsuredCashValue);
+            addSummaryRow(table, "ESTATE FOR HEIRS", years, YearlySummary::estateNetWorth);
+        }
         return table;
     }
 
-    // ===== Helper methods for Inputs and Assumptions section =====
-
-    private void addInputSubsectionHeader(Document document, String title) throws IOException {
-        PdfFont boldFont = PdfFontFactory.createFont("Helvetica-Bold");
-        Paragraph header = new Paragraph(title)
-                .setFont(boldFont)
-                .setFontSize(13)
-                .setFontColor(PRIMARY_COLOR)
-                .setMarginTop(15)
-                .setMarginBottom(8);
-        document.add(header);
-    }
-
-    private Table createEntriesTable() {
-        Table table = new Table(UnitValue.createPercentArray(new float[]{1.5f, 2f, 1.5f, 1f, 1f}));
-        table.setWidth(UnitValue.createPercentValue(80));
-        table.setFontSize(9);
-        addTableHeader(table, "Person", "Description", "Annual Amount", "Start Year", "End Year");
-        return table;
-    }
-
-    private Table createAssetEntriesTable() {
-        Table table = new Table(UnitValue.createPercentArray(new float[]{1.5f, 1.5f, 2f, 1.5f, 1f, 1f}));
-        table.setWidth(UnitValue.createPercentValue(90));
-        table.setFontSize(9);
-        addTableHeader(table, "Person", "Type", "Description", "Amount", "Start Year", "End Year");
-        return table;
-    }
-
-    private void addTableHeader(Table table, String... headers) {
-        for (String header : headers) {
-            Cell cell = new Cell()
-                    .add(new Paragraph(header))
-                    .setBackgroundColor(PRIMARY_COLOR)
-                    .setFontColor(ColorConstants.WHITE)
-                    .setTextAlignment(TextAlignment.CENTER)
-                    .setPadding(8)
-                    .setBold();
-            table.addHeaderCell(cell);
+    /** The model's reading of the chart above a one-line key to its marks; the key alone when there is no reading. */
+    private void chartNote(Document document, String reading, String key) {
+        if (reading != null && !reading.isBlank()) {
+            document.add(new Paragraph(reading).setFontSize(10).setMultipliedLeading(1.35f).setMarginTop(8)
+                    .setTextAlignment(TextAlignment.JUSTIFIED));
+            document.add(note(key));
+        } else {
+            document.add(new Paragraph(key).setFontSize(9).setFontColor(INK_2).setMultipliedLeading(1.3f).setMarginTop(8));
         }
     }
 
-    private void addInputRow(Table table, int rowNum, String... values) {
-        DeviceRgb bgColor = (rowNum % 2 == 0) ? null : ROW_ALTERNATE_COLOR;
-        for (String value : values) {
-            Cell cell = new Cell()
-                    .add(new Paragraph(value))
-                    .setTextAlignment(TextAlignment.LEFT)
-                    .setPadding(6);
-            if (bgColor != null) cell.setBackgroundColor(bgColor);
+    /** Caps the chart's height so its note fits on the same page; width stays within the margins. */
+    private static Image fit(Image image, float maxHeight) {
+        image.setAutoScale(false);
+        image.scaleToFit(CONTENT_WIDTH, maxHeight);
+        return image;
+    }
+
+    private Image toImage(BufferedImage image) throws IOException {
+        ByteArrayOutputStream baos = new ByteArrayOutputStream();
+        ImageIO.write(image, "png", baos);
+        Image out = new Image(ImageDataFactory.create(baos.toByteArray()));
+        out.setHorizontalAlignment(HorizontalAlignment.CENTER);
+        out.setAutoScale(true);
+        return out;
+    }
+
+    // ===== Yearly tables =====
+
+    private Table buildTableForYears(YearlySummary[] summaries, Set<String> allNames) {
+        int columnCount = 1 + summaries.length;
+        float[] widths = new float[columnCount];
+        widths[0] = 3f;
+        for (int i = 1; i < columnCount; i++) widths[i] = 1f;
+        Table table = table(widths, 100, 7.5f);
+        table.addHeaderCell(th("Nominal dollars", TextAlignment.LEFT));
+        for (YearlySummary s : summaries) table.addHeaderCell(th(String.valueOf(s.year()), TextAlignment.RIGHT));
+        List<YearlySummary> years = Arrays.asList(summaries);
+
+        for (String name : allNames) addAgeRow(table, name, summaries);
+
+        addSectionHeader(table, "CASH INFLOWS", columnCount);
+        addTotalRow(table, "Total income", years, YearlySummary::totalIncome);
+        for (String name : allNames) addIndividualRow(table, name + " income", summaries, name, IndividualYearlySummary::income);
+        addTotalRow(table, "Total RMD withdrawals", years, YearlySummary::rmdWithdrawals);
+        for (String name : allNames) addIndividualRow(table, name + " RMD withdrawals", summaries, name, IndividualYearlySummary::rmdWithdrawals);
+        addTotalRow(table, "Total qualified withdrawals", years, YearlySummary::qualifiedWithdrawals);
+        for (String name : allNames) addIndividualRow(table, name + " qualified withdrawals", summaries, name, IndividualYearlySummary::qualifiedWithdrawals);
+        addTotalRow(table, "Total non-qualified withdrawals", years, YearlySummary::nonQualifiedWithdrawals);
+        for (String name : allNames) addIndividualRow(table, name + " non-qualified withdrawals", summaries, name, IndividualYearlySummary::nonQualifiedWithdrawals);
+        addTotalRow(table, "Total Roth withdrawals", years, YearlySummary::rothWithdrawals);
+        for (String name : allNames) addIndividualRow(table, name + " Roth withdrawals", summaries, name, IndividualYearlySummary::rothWithdrawals);
+        addTotalRow(table, "Total cash withdrawals", years, YearlySummary::cashWithdrawals);
+        for (String name : allNames) addIndividualRow(table, name + " cash withdrawals", summaries, name, IndividualYearlySummary::cashWithdrawals);
+        addTotalRow(table, "Total Social Security benefits", years, YearlySummary::totalSocialSecurity);
+        for (String name : allNames) addIndividualRow(table, name + " Social Security benefits", summaries, name, IndividualYearlySummary::socialSecurityBenefits);
+        addTotalRow(table, "Total one-off proceeds", years, YearlySummary::oneOffProceeds);
+        for (String name : allNames) addIndividualRow(table, name + " one-off proceeds", summaries, name, IndividualYearlySummary::oneOffProceeds);
+        addSummaryRow(table, "TOTAL CASH INFLOWS", years, YearlySummary::totalCashInflows);
+
+        addSectionHeader(table, "CASH OUTFLOWS", columnCount);
+        addTotalRow(table, "Total expenses", years, YearlySummary::totalExpenses);
+        addTotalRow(table, "Total Roth contributions", years, YearlySummary::rothContributions);
+        for (String name : allNames) addIndividualRow(table, name + " Roth contributions", summaries, name, IndividualYearlySummary::rothContributions);
+        addTotalRow(table, "Total qualified contributions", years, YearlySummary::qualifiedContributions);
+        for (String name : allNames) addIndividualRow(table, name + " qualified contributions", summaries, name, IndividualYearlySummary::qualifiedContributions);
+        addTotalRow(table, "Total non-qualified contributions", years, YearlySummary::nonQualifiedContributions);
+        for (String name : allNames) addIndividualRow(table, name + " non-qualified contributions", summaries, name, IndividualYearlySummary::nonQualifiedContributions);
+        addTotalRow(table, "Total taxes", years, YearlySummary::totalTaxes);
+        addDataRow(table, "Federal income tax", years, YearlySummary::federalIncomeTax);
+        addDataRow(table, "State income tax", years, YearlySummary::stateIncomeTax);
+        addDataRow(table, "Capital gains tax", years, YearlySummary::capitalGainsTax);
+        addDataRow(table, "Social Security tax", years, YearlySummary::socialSecurityTax);
+        addDataRow(table, "Medicare tax", years, YearlySummary::medicareTax);
+        addTotalRow(table, "Total mortgage payments", years, s -> s.mortgagePayment() + s.mortgageRepayment());
+        addDataRow(table, "Mortgage payment", years, YearlySummary::mortgagePayment);
+        addDataRow(table, "  of which interest", years, YearlySummary::mortgageInterest);
+        addDataRow(table, "  of which principal", years, YearlySummary::mortgagePrincipal);
+        addDataRow(table, "Extra principal", years, YearlySummary::mortgageRepayment);
+        addDataRow(table, "Health premiums", years, YearlySummary::healthPremiums);
+        addDataRow(table, "  of which IRMAA", years, YearlySummary::irmaaSurcharge);
+        addSummaryRow(table, "TOTAL CASH OUTFLOWS", years, YearlySummary::totalCashOutflows);
+        addDataRow(table, "Shortfall", years, YearlySummary::deficit);
+
+        addSectionHeader(table, "ASSETS", columnCount);
+        addTotalRow(table, "Total retirement accounts (qualified)", years, YearlySummary::qualifiedAssets);
+        for (String name : allNames) addIndividualRow(table, name + " retirement accounts", summaries, name, IndividualYearlySummary::qualifiedAssets);
+        addTotalRow(table, "Total taxable accounts (non-qualified)", years, YearlySummary::nonQualifiedAssets);
+        for (String name : allNames) addIndividualRow(table, name + " taxable accounts", summaries, name, IndividualYearlySummary::nonQualifiedAssets);
+        addTotalRow(table, "Total Roth accounts", years, YearlySummary::rothAssets);
+        for (String name : allNames) addIndividualRow(table, name + " Roth accounts", summaries, name, IndividualYearlySummary::rothAssets);
+        addTotalRow(table, "Total cash", years, YearlySummary::cash);
+        addTotalRow(table, "Total real estate", years, YearlySummary::realEstate);
+        addTotalRow(table, "Total life insurance cash value", years, YearlySummary::lifeInsuranceCash);
+        addSummaryRow(table, "TOTAL ASSETS", years, YearlySummary::totalAssets);
+
+        addSectionHeader(table, "LIABILITIES", columnCount);
+        addTotalRow(table, "Total liabilities", years, YearlySummary::mortgageBalance);
+        addDataRow(table, "Mortgage balance", years, YearlySummary::mortgageBalance);
+
+        addSectionHeader(table, "NET WORTH", columnCount);
+        addSummaryRow(table, "NET WORTH", years, YearlySummary::netWorth);
+
+        List<String> insured = PlanCharts.insuredNames(summaries);
+        if (!insured.isEmpty()) {
+            addSectionHeader(table, "ESTATE IF BOTH DIE THAT YEAR", columnCount);
+            for (String name : insured) addDataRow(table, "Death benefit in force, " + name, years, y -> y.deathBenefit(name));
+            addDataRow(table, "Less insured cash value", years, YearlySummary::totalInsuredCashValue);
+            addSummaryRow(table, "ESTATE FOR HEIRS", years, YearlySummary::estateNetWorth);
+        }
+        return table;
+    }
+
+    private void addSectionHeader(Table table, String sectionName, int columnCount) {
+        table.addCell(new Cell(1, columnCount).add(new Paragraph(sectionName).setFont(bold))
+                .setBackgroundColor(SUBSECTION_COLOR).setFontColor(ColorConstants.WHITE)
+                .setTextAlignment(TextAlignment.LEFT).setBorder(Border.NO_BORDER)
+                .setPaddingTop(5).setPaddingBottom(5).setPaddingLeft(8));
+        zebra = 0;
+    }
+
+    /** A total with its person rows under it; left out when it is zero in every year on the page. */
+    private void addTotalRow(Table table, String label, List<YearlySummary> years, ToDoubleFunction<YearlySummary> value) {
+        boolean any = false;
+        for (YearlySummary s : years) if (Math.abs(value.applyAsDouble(s)) >= 0.5) any = true;
+        if (!any) return;
+        Border top = new SolidBorder(BORDER_COLOR, 0.8f);
+        table.addCell(new Cell().add(new Paragraph(label).setFont(bold)).setBackgroundColor(TOTAL_ROW_COLOR)
+                .setTextAlignment(TextAlignment.LEFT).setBorder(Border.NO_BORDER).setBorderTop(top)
+                .setPaddingTop(4).setPaddingBottom(4).setPaddingLeft(12).setPaddingRight(6));
+        for (YearlySummary s : years) {
+            table.addCell(new Cell().add(new Paragraph(formatValue(value.applyAsDouble(s))).setFont(bold))
+                    .setBackgroundColor(TOTAL_ROW_COLOR).setTextAlignment(TextAlignment.RIGHT)
+                    .setBorder(Border.NO_BORDER).setBorderTop(top)
+                    .setPaddingTop(4).setPaddingBottom(4).setPaddingLeft(6).setPaddingRight(6));
+        }
+        zebra = 0;
+    }
+
+    private void addDataRow(Table table, String label, List<YearlySummary> years, ToDoubleFunction<YearlySummary> value) {
+        String[] cells = new String[years.size()];
+        for (int i = 0; i < cells.length; i++) cells[i] = formatValue(value.applyAsDouble(years.get(i)));
+        plainRow(table, label, 12, cells);
+    }
+
+    /** A person's share of a total; left out when it is zero in every year on the page. */
+    private void addIndividualRow(Table table, String label, YearlySummary[] summaries, String individualName,
+                                  ToDoubleFunction<IndividualYearlySummary> value) {
+        String[] cells = new String[summaries.length];
+        boolean any = false;
+        for (int i = 0; i < summaries.length; i++) {
+            IndividualYearlySummary ind = summaries[i] == null ? null : summaries[i].getIndividualSummary(individualName);
+            double v = ind == null ? 0 : value.applyAsDouble(ind);
+            if (v != 0) any = true;
+            cells[i] = formatValue(v);
+        }
+        if (any) plainRow(table, label, 20, cells);
+    }
+
+    private void addAgeRow(Table table, String name, YearlySummary[] summaries) {
+        String[] cells = new String[summaries.length];
+        for (int i = 0; i < summaries.length; i++) {
+            IndividualYearlySummary ind = summaries[i] == null ? null : summaries[i].getIndividualSummary(name);
+            cells[i] = ind != null && ind.person() != null ? String.valueOf(ind.person().getAgeInYear(summaries[i].year())) : "";
+        }
+        plainRow(table, name + " age", 10, cells);
+    }
+
+    private void plainRow(Table table, String label, float indent, String[] cells) {
+        boolean tinted = zebra++ % 2 == 1;
+        Cell labelCell = new Cell().add(new Paragraph(label)).setTextAlignment(TextAlignment.LEFT).setBorder(Border.NO_BORDER)
+                .setPaddingTop(3.5f).setPaddingBottom(3.5f).setPaddingLeft(indent).setPaddingRight(6);
+        if (tinted) labelCell.setBackgroundColor(ROW_ALTERNATE_COLOR);
+        table.addCell(labelCell);
+        for (String c : cells) {
+            Cell cell = new Cell().add(new Paragraph(c)).setTextAlignment(TextAlignment.RIGHT).setBorder(Border.NO_BORDER)
+                    .setPaddingTop(3.5f).setPaddingBottom(3.5f).setPaddingLeft(6).setPaddingRight(6);
+            if (tinted) cell.setBackgroundColor(ROW_ALTERNATE_COLOR);
             table.addCell(cell);
         }
     }
 
-    private void addEntryRow(Table table, int rowNum, FinancialEntry entry) {
-        addInputRow(table, rowNum,
-                entry.name() != null ? entry.name() : "-",
-                entry.description() != null ? entry.description() : "-",
-                formatCurrency(entry.value()),
-                String.valueOf(entry.startYear()),
-                String.valueOf(entry.endYear()));
-    }
-
-    private void addAssetEntryRow(Table table, int rowNum, FinancialEntry entry) {
-        addInputRow(table, rowNum,
-                entry.name() != null ? entry.name() : "-",
-                formatItemType(entry.item()),
-                entry.description() != null ? entry.description() : "-",
-                formatCurrency(entry.value()),
-                String.valueOf(entry.startYear()),
-                String.valueOf(entry.endYear()));
-    }
-
-    private List<FinancialEntry> filterEntriesByType(List<FinancialEntry> entries, ItemType type) {
-        List<FinancialEntry> result = new ArrayList<>();
-        for (FinancialEntry entry : entries) {
-            if (entry.item() == type) {
-                result.add(entry);
-            }
+    private void addSummaryRow(Table table, String label, List<YearlySummary> years, ToDoubleFunction<YearlySummary> value) {
+        DeviceRgb bg = label.contains("NET WORTH") || label.startsWith("ESTATE") ? NET_WORTH_COLOR : TOTAL_ROW_COLOR;
+        table.addCell(new Cell().add(new Paragraph(label).setFont(bold)).setBackgroundColor(bg)
+                .setTextAlignment(TextAlignment.LEFT).setBorder(Border.NO_BORDER)
+                .setPaddingTop(5).setPaddingBottom(5).setPaddingLeft(8).setPaddingRight(6));
+        for (YearlySummary s : years) {
+            table.addCell(new Cell().add(new Paragraph(formatValue(value.applyAsDouble(s))).setFont(bold))
+                    .setBackgroundColor(bg).setTextAlignment(TextAlignment.RIGHT).setBorder(Border.NO_BORDER)
+                    .setPaddingTop(5).setPaddingBottom(5).setPaddingLeft(6).setPaddingRight(6));
         }
-        return result;
+        zebra = 0;
     }
 
-    private List<FinancialEntry> filterEntriesByTypes(List<FinancialEntry> entries, ItemType... types) {
+    // ===== Formatting =====
+
+    private static List<FinancialEntry> filterEntriesByTypes(List<FinancialEntry> entries, ItemType... types) {
         List<FinancialEntry> result = new ArrayList<>();
         Set<ItemType> typeSet = Set.of(types);
-        for (FinancialEntry entry : entries) {
-            if (typeSet.contains(entry.item())) {
-                result.add(entry);
-            }
-        }
+        for (FinancialEntry entry : entries) if (typeSet.contains(entry.item())) result.add(entry);
         return result;
     }
 
-    private String formatItemType(ItemType type) {
+    private static String formatItemType(ItemType type) {
         return switch (type) {
-            case QUALIFIED -> "Qualified (401k/IRA)";
-            case NON_QUALIFIED -> "Non-Qualified";
+            case QUALIFIED -> "Retirement (pre-tax)";
+            case NON_QUALIFIED -> "Taxable";
             case ROTH -> "Roth";
             case CASH -> "Cash";
-            case REAL_ESTATE -> "Real Estate";
-            case LIFE_INSURANCE_BENEFIT -> "Life Insurance";
-            case ROTH_CONTRIBUTION -> "Roth Contribution";
-            case QUALIFIED_CONTRIBUTION -> "Qualified Contribution";
-            case LIFE_INSURANCE_CONTRIBUTION -> "Life Ins Contribution";
-            default -> type.name();
+            case REAL_ESTATE -> "Real estate";
+            case LIFE_INSURANCE_CASH -> "Life insurance cash value";
+            case ROTH_CONTRIBUTION -> "Roth contribution";
+            case QUALIFIED_CONTRIBUTION -> "Pre-tax contribution";
+            case INCOME -> "Wages";
+            case ONE_OFF_PROCEEDS -> "One-off proceeds";
+            default -> humanize(type.name());
         };
     }
 
-    private String formatRateLabel(ItemType type) {
-        return switch (type) {
-            case INCOME -> "Income Growth Rate";
-            case EXPENSE -> "Expense Inflation Rate";
-            case QUALIFIED -> "Qualified Assets Growth Rate";
-            case NON_QUALIFIED -> "Non-Qualified Assets Growth Rate";
-            case ROTH -> "Roth Assets Growth Rate";
-            case CASH -> "Cash Growth Rate";
-            case REAL_ESTATE -> "Real Estate Appreciation Rate";
-            case MORTGAGE -> "Mortgage Interest Rate";
-            case SOCIAL_SECURITY_BENEFITS -> "Social Security COLA";
-            default -> type.name() + " Rate";
-        };
+    private static String formatCurrency(double value) {
+        return String.format(Locale.US, "$%,.0f", value);
     }
 
-    private String formatCurrency(double value) {
-        return String.format("$%,.0f", value);
+    private static String formatValue(double value) {
+        if (Math.abs(value) < 0.5) return "-";
+        return String.format(Locale.US, "%,.0f", value);
     }
 
-    // ===== Helper methods for Net Worth Projections section =====
-    // (styled consistently with cash flow table methods)
-
-    private void addProjectionSectionHeader(Table table, String sectionName, int columnCount) {
-        Cell sectionCell = new Cell(1, columnCount)
-                .add(new Paragraph(sectionName))
-                .setBackgroundColor(SUBSECTION_COLOR)
-                .setFontColor(ColorConstants.WHITE)
-                .setTextAlignment(TextAlignment.LEFT)
-                .setBold()
-                .setPadding(6)
-                .setPaddingLeft(8);
-        table.addCell(sectionCell);
-    }
-
-    private void addProjectionRow(Table table, String label, List<YearlySummary> summaries,
-                                   ToDoubleFunction<YearlySummary> valueExtractor, int rowNum) {
-        DeviceRgb bgColor = (rowNum % 2 == 0) ? null : ROW_ALTERNATE_COLOR;
-
-        Cell labelCell = new Cell()
-                .add(new Paragraph(label))
-                .setTextAlignment(TextAlignment.LEFT)
-                .setPadding(4)
-                .setPaddingLeft(12)
-                .setBorder(Border.NO_BORDER);
-        if (bgColor != null) labelCell.setBackgroundColor(bgColor);
-        table.addCell(labelCell);
-
-        for (YearlySummary summary : summaries) {
-            Cell valueCell = new Cell()
-                    .add(new Paragraph(formatCurrency(valueExtractor.applyAsDouble(summary))))
-                    .setTextAlignment(TextAlignment.RIGHT)
-                    .setPadding(4)
-                    .setBorder(Border.NO_BORDER);
-            if (bgColor != null) valueCell.setBackgroundColor(bgColor);
-            table.addCell(valueCell);
-        }
-    }
-
-    private void addProjectionSummaryRow(Table table, String label, List<YearlySummary> summaries,
-                                          ToDoubleFunction<YearlySummary> valueExtractor) throws IOException {
-        PdfFont boldFont = PdfFontFactory.createFont("Helvetica-Bold");
-
-        // Use darker color for NET WORTH row
-        DeviceRgb bgColor = label.contains("NET WORTH") ? NET_WORTH_COLOR : TOTAL_ROW_COLOR;
-
-        Cell labelCell = new Cell()
-                .add(new Paragraph(label).setFont(boldFont))
-                .setBackgroundColor(bgColor)
-                .setTextAlignment(TextAlignment.LEFT)
-                .setPadding(6)
-                .setPaddingLeft(8);
-        table.addCell(labelCell);
-
-        for (YearlySummary summary : summaries) {
-            Cell valueCell = new Cell()
-                    .add(new Paragraph(formatCurrency(valueExtractor.applyAsDouble(summary))).setFont(boldFont))
-                    .setBackgroundColor(bgColor)
-                    .setTextAlignment(TextAlignment.RIGHT)
-                    .setPadding(6);
-            table.addCell(valueCell);
-        }
-    }
-
-    // ===== Existing helper methods for yearly tables =====
-
-    private void addHeaderRow(Table table, YearlySummary[] summaries) {
-        Cell headerCell = new Cell()
-                .add(new Paragraph("Item"))
-                .setBackgroundColor(PRIMARY_COLOR)
-                .setFontColor(ColorConstants.WHITE)
-                .setTextAlignment(TextAlignment.CENTER)
-                .setPadding(6)
-                .setBold();
-        table.addHeaderCell(headerCell);
-
-        for (YearlySummary summary : summaries) {
-            if (summary != null) {
-                Cell yearCell = new Cell()
-                        .add(new Paragraph(String.valueOf(summary.year())))
-                        .setBackgroundColor(PRIMARY_COLOR)
-                        .setFontColor(ColorConstants.WHITE)
-                        .setTextAlignment(TextAlignment.CENTER)
-                        .setPadding(6)
-                        .setBold();
-                table.addHeaderCell(yearCell);
-            }
-        }
-    }
-
-    private void addSectionHeader(Table table, String sectionName, int columnCount) {
-        Cell sectionCell = new Cell(1, columnCount)
-                .add(new Paragraph(sectionName))
-                .setBackgroundColor(SUBSECTION_COLOR)
-                .setFontColor(ColorConstants.WHITE)
-                .setTextAlignment(TextAlignment.LEFT)
-                .setBold()
-                .setPadding(6)
-                .setPaddingLeft(8);
-        table.addCell(sectionCell);
-    }
-
-    private void addTotalRow(Table table, String label, YearlySummary[] summaries,
-                              ToDoubleFunction<YearlySummary> valueExtractor, int rowNum) throws IOException {
-        PdfFont boldFont = PdfFontFactory.createFont("Helvetica-Bold");
-        Border topBorder = new SolidBorder(BORDER_COLOR, 1f);
-
-        Cell labelCell = new Cell()
-                .add(new Paragraph(label).setFont(boldFont))
-                .setBackgroundColor(TOTAL_ROW_COLOR)
-                .setTextAlignment(TextAlignment.LEFT)
-                .setPadding(5)
-                .setPaddingLeft(12)
-                .setBorderTop(topBorder)
-                .setBorderBottom(Border.NO_BORDER)
-                .setBorderLeft(Border.NO_BORDER)
-                .setBorderRight(Border.NO_BORDER);
-        table.addCell(labelCell);
-
-        for (YearlySummary summary : summaries) {
-            if (summary != null) {
-                Cell valueCell = new Cell()
-                        .add(new Paragraph(formatValue(valueExtractor.applyAsDouble(summary))).setFont(boldFont))
-                        .setBackgroundColor(TOTAL_ROW_COLOR)
-                        .setTextAlignment(TextAlignment.RIGHT)
-                        .setPadding(5)
-                        .setBorderTop(topBorder)
-                        .setBorderBottom(Border.NO_BORDER)
-                        .setBorderLeft(Border.NO_BORDER)
-                        .setBorderRight(Border.NO_BORDER);
-                table.addCell(valueCell);
-            }
-        }
-    }
-
-    private void addDataRow(Table table, String label, YearlySummary[] summaries,
-                             ToDoubleFunction<YearlySummary> valueExtractor, int rowNum) {
-        DeviceRgb bgColor = (rowNum % 2 == 0) ? null : ROW_ALTERNATE_COLOR;
-
-        Cell labelCell = new Cell()
-                .add(new Paragraph(label))
-                .setTextAlignment(TextAlignment.LEFT)
-                .setPadding(4)
-                .setPaddingLeft(12)
-                .setBorder(Border.NO_BORDER);
-        if (bgColor != null) labelCell.setBackgroundColor(bgColor);
-        table.addCell(labelCell);
-
-        for (YearlySummary summary : summaries) {
-            if (summary != null) {
-                Cell valueCell = new Cell()
-                        .add(new Paragraph(formatValue(valueExtractor.applyAsDouble(summary))))
-                        .setTextAlignment(TextAlignment.RIGHT)
-                        .setPadding(4)
-                        .setBorder(Border.NO_BORDER);
-                if (bgColor != null) valueCell.setBackgroundColor(bgColor);
-                table.addCell(valueCell);
-            }
-        }
-    }
-
-    private void addIndividualRow(Table table, String label, YearlySummary[] summaries,
-                                   String individualName,
-                                   ToDoubleFunction<IndividualYearlySummary> valueExtractor, int rowNum) {
-        DeviceRgb bgColor = (rowNum % 2 == 0) ? null : ROW_ALTERNATE_COLOR;
-
-        Cell labelCell = new Cell()
-                .add(new Paragraph("  " + label))
-                .setTextAlignment(TextAlignment.LEFT)
-                .setPadding(4)
-                .setPaddingLeft(20)
-                .setBorder(Border.NO_BORDER);
-        if (bgColor != null) labelCell.setBackgroundColor(bgColor);
-        table.addCell(labelCell);
-
-        for (YearlySummary summary : summaries) {
-            double value = 0.0;
-            if (summary != null) {
-                IndividualYearlySummary individual = summary.getIndividualSummary(individualName);
-                if (individual != null) {
-                    value = valueExtractor.applyAsDouble(individual);
-                }
-            }
-            Cell valueCell = new Cell()
-                    .add(new Paragraph(formatValue(value)))
-                    .setTextAlignment(TextAlignment.RIGHT)
-                    .setPadding(4)
-                    .setBorder(Border.NO_BORDER);
-            if (bgColor != null) valueCell.setBackgroundColor(bgColor);
-            table.addCell(valueCell);
-        }
-    }
-
-    private void addAgeRow(Table table, String name, YearlySummary[] summaries, int rowNum) {
-        DeviceRgb bgColor = (rowNum % 2 == 0) ? null : ROW_ALTERNATE_COLOR;
-
-        Cell labelCell = new Cell()
-                .add(new Paragraph(name + " Age"))
-                .setTextAlignment(TextAlignment.LEFT)
-                .setPadding(4)
-                .setPaddingLeft(10)
-                .setBorder(Border.NO_BORDER);
-        if (bgColor != null) labelCell.setBackgroundColor(bgColor);
-        table.addCell(labelCell);
-
-        for (YearlySummary summary : summaries) {
-            String ageStr = "";
-            if (summary != null) {
-                IndividualYearlySummary individual = summary.getIndividualSummary(name);
-                if (individual != null && individual.person() != null) {
-                    ageStr = String.valueOf(individual.person().getAgeInYear(summary.year()));
-                }
-            }
-            Cell valueCell = new Cell()
-                    .add(new Paragraph(ageStr))
-                    .setTextAlignment(TextAlignment.RIGHT)
-                    .setPadding(4)
-                    .setBorder(Border.NO_BORDER);
-            if (bgColor != null) valueCell.setBackgroundColor(bgColor);
-            table.addCell(valueCell);
-        }
-    }
-
-    private void addSummaryRow(Table table, String label, YearlySummary[] summaries,
-                                ToDoubleFunction<YearlySummary> valueExtractor, int columnCount) throws IOException {
-        PdfFont boldFont = PdfFontFactory.createFont("Helvetica-Bold");
-
-        // Use darker color for NET WORTH row
-        DeviceRgb bgColor = label.contains("NET WORTH") ? NET_WORTH_COLOR : TOTAL_ROW_COLOR;
-
-        Cell labelCell = new Cell()
-                .add(new Paragraph(label).setFont(boldFont))
-                .setBackgroundColor(bgColor)
-                .setTextAlignment(TextAlignment.LEFT)
-                .setPadding(6)
-                .setPaddingLeft(8);
-        table.addCell(labelCell);
-
-        for (YearlySummary summary : summaries) {
-            if (summary != null) {
-                Cell valueCell = new Cell()
-                        .add(new Paragraph(formatValue(valueExtractor.applyAsDouble(summary))).setFont(boldFont))
-                        .setBackgroundColor(bgColor)
-                        .setTextAlignment(TextAlignment.RIGHT)
-                        .setPadding(6);
-                table.addCell(valueCell);
-            }
-        }
-    }
-
-    private String formatValue(double value) {
-        if (value == 0.0) {
-            return "-";
-        }
-        return String.format("%,.0f", value);
-    }
-
-    /**
-     * Event handler for adding header and footer to each page.
-     */
+    /** The running header (report name and current section) and footer (confidentiality, page, date). */
     private static class HeaderFooterEventHandler implements IEventHandler {
-        private final String generationTime;
+        private final String prepared;
+        private final int totalPages;
+        private final PdfFont font;
+        private final PdfFont boldFont;
+        private final PdfFont italicFont;
+        /** The section starting on each page; a page without one continues the last. The page ends after the next begins. */
+        final java.util.TreeMap<Integer, String> sections = new java.util.TreeMap<>();
 
-        public HeaderFooterEventHandler(String generationTime) {
-            this.generationTime = generationTime;
+        HeaderFooterEventHandler(String prepared, int totalPages, PdfFont font, PdfFont boldFont, PdfFont italicFont) {
+            this.prepared = prepared;
+            this.totalPages = totalPages;
+            this.font = font;
+            this.boldFont = boldFont;
+            this.italicFont = italicFont;
         }
 
         @Override
@@ -1152,80 +1084,34 @@ public class PdfExporter {
             PdfDocument pdfDoc = docEvent.getDocument();
             PdfPage page = docEvent.getPage();
             int pageNumber = pdfDoc.getPageNumber(page);
-            int totalPages = pdfDoc.getNumberOfPages();
             Rectangle pageSize = page.getPageSize();
-
             PdfCanvas pdfCanvas = new PdfCanvas(page.newContentStreamBefore(), page.getResources(), pdfDoc);
+            float left = pageSize.getLeft() + 30;
+            float right = pageSize.getRight() - 30;
 
-            try {
-                PdfFont font = PdfFontFactory.createFont("Helvetica");
-                PdfFont boldFont = PdfFontFactory.createFont("Helvetica-Bold");
+            Map.Entry<Integer, String> current = sections.floorEntry(pageNumber);
+            String section = current == null ? "" : current.getValue();
+            float headerY = pageSize.getTop() - 26;
+            try (Canvas canvas = new Canvas(pdfCanvas, pageSize)) {
+                canvas.showTextAligned(new Paragraph("Financial Plan Report").setFont(boldFont).setFontSize(9.5f)
+                        .setFontColor(PRIMARY_COLOR), left, headerY, TextAlignment.LEFT);
+                canvas.showTextAligned(new Paragraph(section).setFont(font).setFontSize(9).setFontColor(INK_2),
+                        right, headerY, TextAlignment.RIGHT);
+                pdfCanvas.setStrokeColor(BORDER_COLOR).setLineWidth(0.5f)
+                        .moveTo(left, headerY - 8).lineTo(right, headerY - 8).stroke();
+            }
 
-                // Header
-                float headerY = pageSize.getTop() - 25;
-                try (Canvas canvas = new Canvas(pdfCanvas, pageSize)) {
-                    // Left side: Report title
-                    canvas.showTextAligned(
-                            new Paragraph("Financial Plan Report")
-                                    .setFont(boldFont)
-                                    .setFontSize(10)
-                                    .setFontColor(PRIMARY_COLOR),
-                            pageSize.getLeft() + 30, headerY, TextAlignment.LEFT);
-
-                    // Right side: Generation time
-                    canvas.showTextAligned(
-                            new Paragraph("Generated: " + generationTime)
-                                    .setFont(font)
-                                    .setFontSize(9)
-                                    .setFontColor(new DeviceRgb(100, 100, 100)),
-                            pageSize.getRight() - 30, headerY, TextAlignment.RIGHT);
-
-                    // Header line
-                    pdfCanvas.setStrokeColor(BORDER_COLOR)
-                            .setLineWidth(0.5f)
-                            .moveTo(pageSize.getLeft() + 30, headerY - 8)
-                            .lineTo(pageSize.getRight() - 30, headerY - 8)
-                            .stroke();
-                }
-
-                // Footer
-                float footerY = pageSize.getBottom() + 25;
-                try (Canvas canvas = new Canvas(pdfCanvas, pageSize)) {
-                    // Footer line
-                    pdfCanvas.setStrokeColor(BORDER_COLOR)
-                            .setLineWidth(0.5f)
-                            .moveTo(pageSize.getLeft() + 30, footerY + 8)
-                            .lineTo(pageSize.getRight() - 30, footerY + 8)
-                            .stroke();
-
-                    // Left side: Confidential notice
-                    canvas.showTextAligned(
-                            new Paragraph("Confidential")
-                                    .setFont(font)
-                                    .setFontSize(8)
-                                    .setFontColor(new DeviceRgb(150, 150, 150))
-                                    .setItalic(),
-                            pageSize.getLeft() + 30, footerY, TextAlignment.LEFT);
-
-                    // Center: Page number
-                    canvas.showTextAligned(
-                            new Paragraph("Page " + pageNumber)
-                                    .setFont(font)
-                                    .setFontSize(9)
-                                    .setFontColor(new DeviceRgb(100, 100, 100)),
-                            (pageSize.getLeft() + pageSize.getRight()) / 2, footerY, TextAlignment.CENTER);
-
-                    // Right side: Generation timestamp (short form)
-                    canvas.showTextAligned(
-                            new Paragraph(generationTime)
-                                    .setFont(font)
-                                    .setFontSize(8)
-                                    .setFontColor(new DeviceRgb(150, 150, 150)),
-                            pageSize.getRight() - 30, footerY, TextAlignment.RIGHT);
-                }
-
-            } catch (IOException e) {
-                // Fallback if font creation fails - just skip header/footer
+            float footerY = pageSize.getBottom() + 25;
+            try (Canvas canvas = new Canvas(pdfCanvas, pageSize)) {
+                pdfCanvas.setStrokeColor(BORDER_COLOR).setLineWidth(0.5f)
+                        .moveTo(left, footerY + 9).lineTo(right, footerY + 9).stroke();
+                canvas.showTextAligned(new Paragraph("Confidential").setFont(italicFont).setFontSize(8).setFontColor(INK_3),
+                        left, footerY, TextAlignment.LEFT);
+                canvas.showTextAligned(new Paragraph("Page " + pageNumber + (totalPages > 0 ? " of " + totalPages : ""))
+                        .setFont(font).setFontSize(8.5f).setFontColor(INK_2),
+                        (left + right) / 2, footerY, TextAlignment.CENTER);
+                canvas.showTextAligned(new Paragraph("Prepared " + prepared).setFont(font).setFontSize(8).setFontColor(INK_3),
+                        right, footerY, TextAlignment.RIGHT);
             }
         }
     }

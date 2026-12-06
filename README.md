@@ -399,6 +399,7 @@ LIFE_INSURANCE_CASH). Press **Refresh balances from aggregator** on the Entries 
   "staleDays": 3,
   "persons": { "JOHN DOE": "John", "Jane Roe": "Jane" },
   "typeMap": { "HSA": "ROTH" },
+  "institutionNames": { "Big Bank (CSV)": "Big Bank" },
   "accounts": {
     "66": { "itemType": "LIFE_INSURANCE_CASH", "person": "John" },
     "99": { "skip": true }
@@ -410,7 +411,10 @@ LIFE_INSURANCE_CASH). Press **Refresh balances from aggregator** on the Entries 
 names; joint accounts are split evenly. `typeMap` overrides the default account-type
 mapping (IRA/401K/403B to QUALIFIED, ROTH_IRA to ROTH, BROKERAGE to NON_QUALIFIED,
 CHECKING/SAVINGS/CASH to CASH; anything else is skipped with a reason). `accounts`
-overrides one account by its aggregator id.
+overrides one account by its aggregator id. A refreshed row's description is the
+institution and the account's kind only (the masked number is dropped) and its
+capture date is kept in `asOf`; `institutionNames` gives a shorter name for an
+institution where the aggregator's is long.
 
 ## CSV Export Format
 

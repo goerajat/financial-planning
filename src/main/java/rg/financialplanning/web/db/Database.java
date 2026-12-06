@@ -20,7 +20,7 @@ import java.time.Instant;
  */
 public class Database implements AutoCloseable {
 
-    private static final int CURRENT_SCHEMA = 5;
+    private static final int CURRENT_SCHEMA = 11;
 
     private final Path dbFile;
     private final Connection conn;
@@ -152,6 +152,32 @@ public class Database implements AutoCloseable {
                 return new String[0];
             case 5:
                 // Likewise explanations.
+                return new String[0];
+            case 6:
+                // Likewise state_scenarios.
+                return new String[0];
+            case 7:
+                // Likewise the spend_* tables.
+                return new String[0];
+            case 8:
+                // Likewise pdf_narratives.
+                return new String[0];
+            case 9:
+                // The life tables come from the DDL; the two retired item types leave the plan.
+                return new String[] {
+                        "DELETE FROM rates WHERE item_type IN ('LIFE_INSURANCE_BENEFIT', 'LIFE_INSURANCE_CONTRIBUTION')",
+                        "DELETE FROM entries WHERE item_type IN ('LIFE_INSURANCE_BENEFIT', 'LIFE_INSURANCE_CONTRIBUTION')"
+                };
+            case 10:
+                // The capture date leaves the description for its own column (" (as of yyyy-mm-dd)" is 19 characters).
+                return new String[] {
+                        "ALTER TABLE entries ADD COLUMN as_of TEXT",
+                        "UPDATE entries SET as_of = substr(description, length(description) - 10, 10), "
+                                + "description = substr(description, 1, length(description) - 19) "
+                                + "WHERE description LIKE '% (as of ____-__-__)'"
+                };
+            case 11:
+                // person_earnings comes from the DDL.
                 return new String[0];
             default:
                 throw new IllegalStateException("No migration to schema version " + v);

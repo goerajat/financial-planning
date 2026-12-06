@@ -1,5 +1,6 @@
 package rg.financialplanning.web.dto;
 
+import java.util.ArrayList;
 import java.util.List;
 
 /**
@@ -9,6 +10,15 @@ import java.util.List;
 public class StateScenarioDTO {
     private String name;
     private List<StateByYearDTO> statesByYear;
+    private List<HomeMoveDTO> homeMoves = new ArrayList<>();
+
+    public List<HomeMoveDTO> getHomeMoves() {
+        return homeMoves == null ? new ArrayList<>() : homeMoves;
+    }
+
+    public void setHomeMoves(List<HomeMoveDTO> homeMoves) {
+        this.homeMoves = homeMoves;
+    }
 
     public StateScenarioDTO() {
     }

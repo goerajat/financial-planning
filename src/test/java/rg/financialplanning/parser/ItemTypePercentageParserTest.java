@@ -63,7 +63,7 @@ public class ItemTypePercentageParserTest {
                 "ROTH,7.0\n" +
                 "CASH,1.0\n" +
                 "REAL_ESTATE,3.0\n" +
-                "LIFE_INSURANCE_BENEFIT,0.0\n" +
+                "LIFE_INSURANCE_CASH,4.0\n" +
                 "SOCIAL_SECURITY_BENEFITS,2.0";
         Files.writeString(csvFile.toPath(), content);
 

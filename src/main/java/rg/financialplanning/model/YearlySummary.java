@@ -18,7 +18,6 @@ public class YearlySummary {
     private double rothAssets;
     private double cash;
     private final double realEstate;
-    private final double lifeInsuranceBenefits;
     private final double totalSocialSecurity;
     private final Map<String, IndividualYearlySummary> individualSummaries;
     private double qualifiedWithdrawals;
@@ -33,6 +32,7 @@ public class YearlySummary {
     private double federalIncomeTax;
     private double stateIncomeTax;
     private double capitalGainsTax;
+    private double stateCapitalGainsTax;
     private double socialSecurityTax;
     private double medicareTax;
     private double mortgagePayment;
@@ -45,12 +45,15 @@ public class YearlySummary {
     private double lookbackMagi;
     private double oneOffProceeds;
     private double lifeInsuranceCash;
+    /** Per insured person: what their policies pay at death this year, and the cash value those policies carry. */
+    private Map<String, Double> deathBenefitByName = Map.of();
+    private Map<String, Double> insuredCashValueByName = Map.of();
     private final List<String> notes = new ArrayList<>();
 
     public YearlySummary(int year, double totalIncome, double totalExpenses,
                          double qualifiedAssets, double nonQualifiedAssets,
                          double rothAssets, double cash, double realEstate,
-                         double lifeInsuranceBenefits, double totalSocialSecurity,
+                         double totalSocialSecurity,
                          double rothContributions,
                          Map<String, IndividualYearlySummary> individualSummaries) {
         this.year = year;
@@ -61,9 +64,11 @@ public class YearlySummary {
         this.rothAssets = rothAssets;
         this.cash = cash;
         this.realEstate = realEstate;
-        this.lifeInsuranceBenefits = lifeInsuranceBenefits;
         this.totalSocialSecurity = totalSocialSecurity;
-        this.individualSummaries = individualSummaries != null ? Map.copyOf(individualSummaries) : Map.of();
+        // Sorted by name: Map.copyOf iterates in an order that changes with each JVM, and the strategies draw and
+        // convert per person in iteration order, so the same plan projected after a restart came out thousands apart.
+        this.individualSummaries = individualSummaries != null
+                ? Collections.unmodifiableMap(new java.util.TreeMap<>(individualSummaries)) : Map.of();
         this.qualifiedWithdrawals = 0.0;
         this.nonQualifiedWithdrawals = 0.0;
         this.rothWithdrawals = 0.0;
@@ -129,10 +134,6 @@ public class YearlySummary {
 
     public double realEstate() {
         return realEstate;
-    }
-
-    public double lifeInsuranceBenefits() {
-        return lifeInsuranceBenefits;
     }
 
     public double totalSocialSecurity() {
@@ -262,6 +263,20 @@ public class YearlySummary {
         return capitalGainsTax;
     }
 
+    /** The part of {@link #capitalGainsTax()} the state of residence charges; zero in a no-tax state. */
+    public double stateCapitalGainsTax() {
+        return stateCapitalGainsTax;
+    }
+
+    public void setStateCapitalGainsTax(double stateCapitalGainsTax) {
+        this.stateCapitalGainsTax = stateCapitalGainsTax;
+    }
+
+    /** Everything the state of residence charges this year: income tax plus its share of gains tax. */
+    public double stateTaxes() {
+        return stateIncomeTax + stateCapitalGainsTax;
+    }
+
     public void setCapitalGainsTax(double capitalGainsTax) {
         this.capitalGainsTax = capitalGainsTax;
     }
@@ -382,12 +397,61 @@ public class YearlySummary {
         this.lifeInsuranceCash = lifeInsuranceCash;
     }
 
+    public void setLifeInsurance(Map<String, Double> deathBenefitByName, Map<String, Double> insuredCashValueByName) {
+        this.deathBenefitByName = deathBenefitByName == null ? Map.of() : Map.copyOf(deathBenefitByName);
+        this.insuredCashValueByName = insuredCashValueByName == null ? Map.of() : Map.copyOf(insuredCashValueByName);
+    }
+
+    /** The people whose life is insured by a policy the plan knows, in a stable order. */
+    public List<String> insuredNames() {
+        List<String> out = new ArrayList<>(new java.util.TreeSet<>(deathBenefitByName.keySet()));
+        for (String n : new java.util.TreeSet<>(insuredCashValueByName.keySet())) if (!out.contains(n)) out.add(n);
+        return out;
+    }
+
+    public boolean hasLifeInsurance() {
+        return !deathBenefitByName.isEmpty() || !insuredCashValueByName.isEmpty();
+    }
+
+    /** What the policies on this person's life pay if they die in the year. */
+    public double deathBenefit(String name) {
+        return deathBenefitByName.getOrDefault(name, 0.0);
+    }
+
+    /** The cash value of the policies on this person's life, which a death claim extinguishes. */
+    public double insuredCashValue(String name) {
+        return insuredCashValueByName.getOrDefault(name, 0.0);
+    }
+
+    /** What every policy the plan knows pays if both insured people die in the year. */
+    public double totalDeathBenefit() {
+        double t = 0;
+        for (double v : deathBenefitByName.values()) t += v;
+        return t;
+    }
+
+    /** The cash value of every policy on an insured person's life, which the death claims extinguish. */
+    public double totalInsuredCashValue() {
+        double t = 0;
+        for (double v : insuredCashValueByName.values()) t += v;
+        return t;
+    }
+
+    /**
+     * What the heirs would inherit if both insured people died in the year: the household's net worth less the cash
+     * value of the policies on their lives, which pay out instead, plus every death benefit. Policies on anyone else's
+     * life keep their cash value. Estate and income taxes on the inheritance are not modelled here.
+     */
+    public double estateNetWorth() {
+        return netWorth() - totalInsuredCashValue() + totalDeathBenefit();
+    }
+
     public double totalWithdrawals() {
         return qualifiedWithdrawals + nonQualifiedWithdrawals + rothWithdrawals;
     }
 
     public double totalAssets() {
-        return qualifiedAssets + nonQualifiedAssets + rothAssets + cash + realEstate + lifeInsuranceBenefits + lifeInsuranceCash;
+        return qualifiedAssets + nonQualifiedAssets + rothAssets + cash + realEstate + lifeInsuranceCash;
     }
 
     public double netIncome() {
@@ -638,7 +702,6 @@ public class YearlySummary {
                 Double.compare(that.rothAssets, rothAssets) == 0 &&
                 Double.compare(that.cash, cash) == 0 &&
                 Double.compare(that.realEstate, realEstate) == 0 &&
-                Double.compare(that.lifeInsuranceBenefits, lifeInsuranceBenefits) == 0 &&
                 Double.compare(that.totalSocialSecurity, totalSocialSecurity) == 0 &&
                 Double.compare(that.qualifiedWithdrawals, qualifiedWithdrawals) == 0 &&
                 Double.compare(that.nonQualifiedWithdrawals, nonQualifiedWithdrawals) == 0 &&
@@ -669,7 +732,7 @@ public class YearlySummary {
     @Override
     public int hashCode() {
         return Objects.hash(year, totalIncome, totalExpenses, qualifiedAssets,
-                nonQualifiedAssets, rothAssets, cash, realEstate, lifeInsuranceBenefits,
+                nonQualifiedAssets, rothAssets, cash, realEstate,
                 totalSocialSecurity, qualifiedWithdrawals, nonQualifiedWithdrawals,
                 rothWithdrawals, rmdWithdrawals, rothContributions, qualifiedContributions,
                 nonQualifiedContributions, cashWithdrawals, deficit,
@@ -681,12 +744,12 @@ public class YearlySummary {
     @Override
     public String toString() {
         return String.format("Year %d: Income=%.2f, Expenses=%.2f, Qualified=%.2f, NonQualified=%.2f, Roth=%.2f, " +
-                "Cash=%.2f, RealEstate=%.2f, LifeIns=%.2f, SS=%.2f, QualWd=%.2f, NonQualWd=%.2f, RothWd=%.2f, RMD=%.2f, " +
+                "Cash=%.2f, RealEstate=%.2f, SS=%.2f, QualWd=%.2f, NonQualWd=%.2f, RothWd=%.2f, RMD=%.2f, " +
                 "RothContrib=%.2f, QualContrib=%.2f, NonQualContrib=%.2f, CashWd=%.2f, Deficit=%.2f, " +
                 "FedTax=%.2f, StateTax=%.2f, CapGainsTax=%.2f, SSTax=%.2f, MedicareTax=%.2f, " +
                 "MortgagePmt=%.2f, MortgageBal=%.2f, MortgageRepay=%.2f, OneOffProceeds=%.2f, Net=%.2f",
             year, totalIncome, totalExpenses, qualifiedAssets, nonQualifiedAssets, rothAssets, cash, realEstate,
-            lifeInsuranceBenefits, totalSocialSecurity, qualifiedWithdrawals, nonQualifiedWithdrawals, rothWithdrawals,
+            totalSocialSecurity, qualifiedWithdrawals, nonQualifiedWithdrawals, rothWithdrawals,
             rmdWithdrawals, rothContributions, qualifiedContributions, nonQualifiedContributions,
             cashWithdrawals, deficit, federalIncomeTax, stateIncomeTax, capitalGainsTax, socialSecurityTax, medicareTax,
             mortgagePayment, mortgageBalance, mortgageRepayment, oneOffProceeds, netIncome());

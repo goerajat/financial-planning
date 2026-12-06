@@ -31,8 +31,9 @@ public class DatabaseMigrationTest {
     @Test
     public void freshFileIsCurrent() {
         try (Database db = new Database(dir.resolve("fresh.db"))) {
-            assertEquals(5, db.schemaVersion());
+            assertEquals(11, db.schemaVersion());
             assertTrue(hasColumn(db, "entries", "annual_payment"));
+            assertTrue(hasColumn(db, "entries", "as_of"));
             assertTrue(hasColumn(db, "projection_history", "mortgage_interest"));
             assertTrue(hasColumn(db, "persons", "ss_fra_monthly"));
             assertTrue(hasColumn(db, "projection_history", "health_premiums"));
@@ -47,6 +48,11 @@ public class DatabaseMigrationTest {
             // Turn the fresh file back into a version-1 one.
             db.inTransaction(c -> {
                 try (Statement st = c.createStatement()) {
+                    st.execute("ALTER TABLE entries DROP COLUMN as_of");
+                    st.execute("INSERT INTO plans(id, name, created_at, updated_at) VALUES (1, 'p', 'x', 'x')");
+                    st.execute("INSERT INTO entries(plan_id, id, position, person_name, item_type, description, value, start_year, end_year, source) "
+                            + "VALUES (1, 1, 0, 'A', 'CASH', 'Bank Checking ...1234 (as of 2026-11-21)', 10, 2026, 2040, 'aggregator:1'), "
+                            + "(1, 2, 1, 'A', 'INCOME', 'Salary', 10, 2026, 2040, NULL)");
                     st.execute("ALTER TABLE entries DROP COLUMN annual_payment");
                     st.execute("ALTER TABLE projection_history DROP COLUMN mortgage_interest");
                     st.execute("ALTER TABLE projection_history DROP COLUMN mortgage_principal");
@@ -67,8 +73,21 @@ public class DatabaseMigrationTest {
             assertFalse(hasColumn(db, "entries", "annual_payment"));
         }
         try (Database db = new Database(file)) {
-            assertEquals(5, db.schemaVersion());
+            assertEquals(11, db.schemaVersion());
             assertTrue(hasColumn(db, "premium_estimates", "prompt"));
+            assertTrue(hasColumn(db, "entries", "as_of"));
+            db.inTransaction(c -> {
+                try (Statement st = c.createStatement();
+                     ResultSet rs = st.executeQuery("SELECT id, description, as_of FROM entries ORDER BY id")) {
+                    assertTrue(rs.next());
+                    assertEquals("the capture date moves to its own column", "Bank Checking ...1234", rs.getString(2));
+                    assertEquals("2026-11-21", rs.getString(3));
+                    assertTrue(rs.next());
+                    assertEquals("Salary", rs.getString(2));
+                    assertNull(rs.getString(3));
+                }
+                return null;
+            });
             assertTrue(hasColumn(db, "entries", "annual_payment"));
             assertTrue(hasColumn(db, "projection_history", "mortgage_interest"));
             assertTrue(hasColumn(db, "projection_history", "mortgage_principal"));

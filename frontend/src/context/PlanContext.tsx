@@ -32,7 +32,7 @@ interface PlanContextType {
   updateStateByYear: (index: number, state: StateByYear) => void;
   deleteStateByYear: (index: number) => void;
 
-  generatePdf: () => Promise<void>;
+  generatePdf: (options?: { todaysDollars?: boolean; rewriteSummary?: boolean }) => Promise<void>;
   exportPlan: () => void;
   importPlan: (file: File) => Promise<void>;
   clearError: () => void;
@@ -48,12 +48,10 @@ const FALLBACK_RATES: { [key: string]: number } = {
   ROTH: 6.0,
   CASH: 2.0,
   REAL_ESTATE: 3.0,
-  LIFE_INSURANCE_BENEFIT: 0.0,
   LIFE_INSURANCE_CASH: 4.0,
   SOCIAL_SECURITY_BENEFITS: 2.0,
   ROTH_CONTRIBUTION: 0.0,
   QUALIFIED_CONTRIBUTION: 0.0,
-  LIFE_INSURANCE_CONTRIBUTION: 0.0,
   MORTGAGE: 6.5,
   MORTGAGE_REPAYMENT: 0.0,
   ONE_OFF_PROCEEDS: 0.0,
@@ -243,12 +241,15 @@ export const PlanProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setStatesByYear(prev => prev.filter((_, i) => i !== index));
   }, []);
 
-  const generatePdf = useCallback(async () => {
+  const generatePdf = useCallback(async (options?: { todaysDollars?: boolean; rewriteSummary?: boolean }) => {
     setIsLoading(true);
     setError(null);
     try {
       const planData: FinancialPlan = { persons, entries, rates, statesByYear };
-      const [blob, rows] = await Promise.all([planApi.generatePdf(planData), planApi.getSummary(planData)]);
+      const [blob, rows] = await Promise.all([
+        planApi.generatePdf(planData, options?.todaysDollars ?? false, options?.rewriteSummary ?? false),
+        planApi.getSummary(planData),
+      ]);
       setPdfBlob(blob);
       setSummary(rows);
     } catch (err: any) {

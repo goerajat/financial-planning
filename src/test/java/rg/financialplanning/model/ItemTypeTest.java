@@ -44,8 +44,10 @@ public class ItemTypeTest {
 
     @Test
     public void testFromString_lifeInsuranceBenefit() {
-        assertEquals(ItemType.LIFE_INSURANCE_BENEFIT, ItemType.fromString("LIFE_INSURANCE_BENEFIT"));
-        assertEquals(ItemType.LIFE_INSURANCE_BENEFIT, ItemType.fromString("LIFE INSURANCE BENEFIT"));
+        assertTrue(ItemType.isRetired("LIFE_INSURANCE_BENEFIT"));
+        assertTrue(ItemType.isRetired("life insurance contribution"));
+        assertFalse(ItemType.isRetired("LIFE_INSURANCE_CASH"));
+        assertThrows(IllegalArgumentException.class, () -> ItemType.fromString("LIFE_INSURANCE_BENEFIT"));
         assertEquals(ItemType.LIFE_INSURANCE_CASH, ItemType.fromString("LIFE_INSURANCE_CASH"));
         assertEquals(ItemType.LIFE_INSURANCE_CASH, ItemType.fromString("life insurance cash"));
         assertEquals(ItemType.LIFE_INSURANCE_CASH, ItemType.fromString("CASH_VALUE"));

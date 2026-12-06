@@ -110,7 +110,8 @@ public class TaxCalculationStrategy implements TaxOptimizationStrategy {
         double medicareTax = medicareTaxCalculator.calculateTax(summary, filingStatus);
         summary.setMedicareTax(medicareTax);
 
-        // Capital gains tax on non-qualified withdrawals
+        // Capital gains tax on non-qualified withdrawals (sets the state share as it goes)
+        summary.setStateCapitalGainsTax(0);
         double capitalGainsTax = calculateCapitalGainsTax(summary);
         summary.setCapitalGainsTax(capitalGainsTax);
     }
@@ -162,22 +163,19 @@ public class TaxCalculationStrategy implements TaxOptimizationStrategy {
         // Apply capital gains rate (federal long-term rate)
         double federalCapGainsTax = capitalGain * capitalGainsCalculator.getCapitalGainsRate();
 
-        // State capital gains tax (some states tax as ordinary income)
+        // NJ and NY tax gains as ordinary income: the state's charge is the extra tax from
+        // stacking the gain on top of the year's ordinary income. Florida charges nothing.
         TaxCalculator stateTaxCalculator = StateTaxCalculatorFactory.getCalculatorForYear(summary.year(), statesByYear);
-        double ordinaryIncome = calculateOrdinaryIncome(summary);
-
-        // Get the state marginal rate - for FL this will be 0, for NJ/NY it's ordinary income rate
-        double stateMarginalRate = 0.0;
-        State currentState = StateTaxCalculatorFactory.getStateForYear(summary.year(), statesByYear);
-        if (currentState == State.NJ || currentState == State.NY) {
-            // NJ and NY tax capital gains as ordinary income
-            if (stateTaxCalculator instanceof rg.financialplanning.calculator.NJStateTaxCalculator njCalc) {
-                stateMarginalRate = njCalc.getMarginalTaxRate(ordinaryIncome, filingStatus);
-            } else if (stateTaxCalculator instanceof rg.financialplanning.calculator.NYStateTaxCalculator nyCalc) {
-                stateMarginalRate = nyCalc.getMarginalTaxRate(ordinaryIncome, filingStatus);
-            }
+        double ordinaryIncome = Math.max(0, stateTaxCalculator.calculateOrdinaryIncome(summary));
+        double stateCapGainsTax = 0.0;
+        if (stateTaxCalculator instanceof rg.financialplanning.calculator.NJStateTaxCalculator njCalc) {
+            stateCapGainsTax = njCalc.calculateTax(ordinaryIncome + capitalGain, filingStatus)
+                    - njCalc.calculateTax(ordinaryIncome, filingStatus);
+        } else if (stateTaxCalculator instanceof rg.financialplanning.calculator.NYStateTaxCalculator nyCalc) {
+            stateCapGainsTax = nyCalc.calculateTax(ordinaryIncome + capitalGain, filingStatus)
+                    - nyCalc.calculateTax(ordinaryIncome, filingStatus);
         }
-        double stateCapGainsTax = capitalGain * stateMarginalRate;
+        summary.setStateCapitalGainsTax(stateCapGainsTax);
 
         return federalCapGainsTax + stateCapGainsTax;
     }

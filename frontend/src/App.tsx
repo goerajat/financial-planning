@@ -11,9 +11,12 @@ import ResultsTab from './components/ResultsTab';
 import SensitivityTab from './components/SensitivityTab';
 import RothComparisonTab from './components/RothComparisonTab';
 import StateScenarioTab from './components/StateScenarioTab';
+import LifeInsuranceTab from './components/LifeInsuranceTab';
+import SpendingTab from './components/SpendingTab';
+import SocialSecurityTab from './components/SocialSecurityTab';
 import './App.css';
 
-type TabName = 'intro' | 'persons' | 'entries' | 'rates' | 'states' | 'results' | 'sensitivity' | 'roth-comparison' | 'state-scenario';
+type TabName = 'intro' | 'persons' | 'social-security' | 'entries' | 'rates' | 'states' | 'life' | 'results' | 'sensitivity' | 'roth-comparison' | 'state-scenario' | 'spending';
 
 const AppContent: React.FC = () => {
   const [activeTab, setActiveTab] = useState<TabName>('intro');
@@ -43,13 +46,16 @@ const AppContent: React.FC = () => {
   const tabs: { id: TabName; label: string }[] = [
     { id: 'intro', label: 'Getting Started' },
     { id: 'persons', label: 'Persons' },
+    { id: 'social-security', label: 'Social Security' },
     { id: 'entries', label: 'Entries' },
     { id: 'rates', label: 'Rates' },
     { id: 'states', label: 'States' },
+    { id: 'life', label: 'Life Insurance' },
     { id: 'results', label: 'Results' },
     { id: 'sensitivity', label: 'Sensitivity' },
     { id: 'roth-comparison', label: 'Roth Comparison' },
     { id: 'state-scenario', label: 'State Scenarios' },
+    { id: 'spending', label: 'Spending' },
   ];
 
   return (
@@ -93,6 +99,7 @@ const AppContent: React.FC = () => {
       <main className="main-content">
         {activeTab === 'intro' && <IntroTab />}
         {activeTab === 'persons' && <PersonsTab />}
+        {activeTab === 'social-security' && <SocialSecurityTab />}
         {activeTab === 'entries' && <EntriesTab />}
         {activeTab === 'rates' && <RatesTab />}
         {activeTab === 'states' && (
@@ -103,10 +110,12 @@ const AppContent: React.FC = () => {
             onDelete={deleteStateByYear}
           />
         )}
+        {activeTab === 'life' && <LifeInsuranceTab />}
         {activeTab === 'results' && <ResultsTab />}
         {activeTab === 'sensitivity' && <SensitivityTab />}
         {activeTab === 'roth-comparison' && <RothComparisonTab />}
         {activeTab === 'state-scenario' && <StateScenarioTab />}
+        {activeTab === 'spending' && <SpendingTab />}
       </main>
       <ExplainPanel />
     </div>

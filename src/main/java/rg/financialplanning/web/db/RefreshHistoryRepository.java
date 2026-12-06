@@ -80,7 +80,7 @@ public class RefreshHistoryRepository {
                     ps.setDouble(8, s.cash);
                     ps.setDouble(9, s.realEstate);
                     ps.setDouble(10, s.lifeInsuranceCash);
-                    ps.setDouble(11, s.lifeInsuranceBenefits);
+                    ps.setDouble(11, 0);
                     ps.setDouble(12, s.mortgageBalance);
                     ps.setDouble(13, s.totalIncome);
                     ps.setDouble(14, s.totalSocialSecurity);
@@ -190,7 +190,6 @@ public class RefreshHistoryRepository {
                         s.cash = rs.getDouble(7);
                         s.realEstate = rs.getDouble(8);
                         s.lifeInsuranceCash = rs.getDouble(9);
-                        s.lifeInsuranceBenefits = rs.getDouble(10);
                         s.mortgageBalance = rs.getDouble(11);
                         s.totalIncome = rs.getDouble(12);
                         s.totalSocialSecurity = rs.getDouble(13);

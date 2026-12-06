@@ -25,7 +25,7 @@ public class YearlySummaryTest {
         individualSummaries.put("John", ind1);
         individualSummaries.put("Jane", ind2);
 
-        summary = new YearlySummary(2025, 180000, 120000, 900000, 350000, 180000, 50000, 500000, 200000, 55000, 0, individualSummaries);
+        summary = new YearlySummary(2025, 180000, 120000, 900000, 350000, 180000, 50000, 500000, 55000, 0, individualSummaries);
     }
 
     @Test
@@ -38,7 +38,6 @@ public class YearlySummaryTest {
         assertEquals(180000, summary.rothAssets(), 0.001);
         assertEquals(50000, summary.cash(), 0.001);
         assertEquals(500000, summary.realEstate(), 0.001);
-        assertEquals(200000, summary.lifeInsuranceBenefits(), 0.001);
         assertEquals(55000, summary.totalSocialSecurity(), 0.001);
     }
 
@@ -74,7 +73,7 @@ public class YearlySummaryTest {
 
     @Test
     public void testConstructor_nullIndividualSummaries() {
-        YearlySummary nullSummary = new YearlySummary(2025, 100000, 50000, 500000, 200000, 100000, 50000, 300000, 100000, 30000, 0, null);
+        YearlySummary nullSummary = new YearlySummary(2025, 100000, 50000, 500000, 200000, 100000, 50000, 300000, 30000, 0, null);
         assertNotNull(nullSummary.individualSummaries());
         assertTrue(nullSummary.individualSummaries().isEmpty());
     }
@@ -269,8 +268,8 @@ public class YearlySummaryTest {
 
     @Test
     public void testTotalAssets() {
-        // qualifiedAssets + nonQualifiedAssets + rothAssets + cash + realEstate + lifeInsuranceBenefits
-        double expected = 900000 + 350000 + 180000 + 50000 + 500000 + 200000;
+        // qualifiedAssets + nonQualifiedAssets + rothAssets + cash + realEstate
+        double expected = 900000 + 350000 + 180000 + 50000 + 500000;
         assertEquals(expected, summary.totalAssets(), 0.001);
     }
 
@@ -283,7 +282,7 @@ public class YearlySummaryTest {
     @Test
     public void testNetWorth() {
         // totalAssets() - mortgageBalance
-        double expectedAssets = 900000 + 350000 + 180000 + 50000 + 500000 + 200000;
+        double expectedAssets = 900000 + 350000 + 180000 + 50000 + 500000;
         double mortgageBalance = 0; // default is 0
         assertEquals(expectedAssets - mortgageBalance, summary.netWorth(), 0.001);
     }
@@ -292,31 +291,31 @@ public class YearlySummaryTest {
     public void testNetWorthWithMortgage() {
         // totalAssets() - mortgageBalance
         summary.setMortgageBalance(500000);
-        double expectedAssets = 900000 + 350000 + 180000 + 50000 + 500000 + 200000;
+        double expectedAssets = 900000 + 350000 + 180000 + 50000 + 500000;
         assertEquals(expectedAssets - 500000, summary.netWorth(), 0.001);
     }
 
     @Test
     public void testEquals_sameValues() {
-        YearlySummary summary2 = new YearlySummary(2025, 180000, 120000, 900000, 350000, 180000, 50000, 500000, 200000, 55000, 0, individualSummaries);
+        YearlySummary summary2 = new YearlySummary(2025, 180000, 120000, 900000, 350000, 180000, 50000, 500000, 55000, 0, individualSummaries);
         assertEquals(summary, summary2);
     }
 
     @Test
     public void testEquals_differentYear() {
-        YearlySummary summary2 = new YearlySummary(2026, 180000, 120000, 900000, 350000, 180000, 50000, 500000, 200000, 55000, 0, individualSummaries);
+        YearlySummary summary2 = new YearlySummary(2026, 180000, 120000, 900000, 350000, 180000, 50000, 500000, 55000, 0, individualSummaries);
         assertNotEquals(summary, summary2);
     }
 
     @Test
     public void testEquals_differentIncome() {
-        YearlySummary summary2 = new YearlySummary(2025, 200000, 120000, 900000, 350000, 180000, 50000, 500000, 200000, 55000, 0, individualSummaries);
+        YearlySummary summary2 = new YearlySummary(2025, 200000, 120000, 900000, 350000, 180000, 50000, 500000, 55000, 0, individualSummaries);
         assertNotEquals(summary, summary2);
     }
 
     @Test
     public void testHashCode_sameForEqualObjects() {
-        YearlySummary summary2 = new YearlySummary(2025, 180000, 120000, 900000, 350000, 180000, 50000, 500000, 200000, 55000, 0, individualSummaries);
+        YearlySummary summary2 = new YearlySummary(2025, 180000, 120000, 900000, 350000, 180000, 50000, 500000, 55000, 0, individualSummaries);
         assertEquals(summary.hashCode(), summary2.hashCode());
     }
 
@@ -370,14 +369,14 @@ public class YearlySummaryTest {
     @Test
     public void testValidateIndividualTotals_invalidWhenIncomeMismatch() {
         // Create summary with mismatched income total
-        YearlySummary mismatchedSummary = new YearlySummary(2025, 200000, 120000, 900000, 350000, 180000, 50000, 500000, 200000, 55000, 0, individualSummaries);
+        YearlySummary mismatchedSummary = new YearlySummary(2025, 200000, 120000, 900000, 350000, 180000, 50000, 500000, 55000, 0, individualSummaries);
         assertFalse(mismatchedSummary.validateIndividualTotals());
     }
 
     @Test
     public void testValidateIndividualTotals_invalidWhenSocialSecurityMismatch() {
         // Create summary with mismatched social security total
-        YearlySummary mismatchedSummary = new YearlySummary(2025, 180000, 120000, 900000, 350000, 180000, 50000, 500000, 200000, 70000, 0, individualSummaries);
+        YearlySummary mismatchedSummary = new YearlySummary(2025, 180000, 120000, 900000, 350000, 180000, 50000, 500000, 70000, 0, individualSummaries);
         assertFalse(mismatchedSummary.validateIndividualTotals());
     }
 
@@ -405,7 +404,7 @@ public class YearlySummaryTest {
 
     @Test
     public void testGetIndividualTotalsValidationDetails_showsMismatchDetails() {
-        YearlySummary mismatchedSummary = new YearlySummary(2025, 200000, 120000, 900000, 350000, 180000, 50000, 500000, 200000, 55000, 0, individualSummaries);
+        YearlySummary mismatchedSummary = new YearlySummary(2025, 200000, 120000, 900000, 350000, 180000, 50000, 500000, 55000, 0, individualSummaries);
         String result = mismatchedSummary.getIndividualTotalsValidationDetails();
         assertTrue(result.contains("Income mismatch"));
     }
@@ -519,7 +518,7 @@ public class YearlySummaryTest {
     @Test
     public void testValidate_invalidWhenIndividualTotalsFail() {
         // Create mismatched income
-        YearlySummary mismatchedSummary = new YearlySummary(2025, 200000, 120000, 900000, 350000, 180000, 50000, 500000, 200000, 55000, 0, individualSummaries);
+        YearlySummary mismatchedSummary = new YearlySummary(2025, 200000, 120000, 900000, 350000, 180000, 50000, 500000, 55000, 0, individualSummaries);
         assertFalse(mismatchedSummary.validate());
     }
 
@@ -557,13 +556,13 @@ public class YearlySummaryTest {
 
     @Test
     public void testValidateIndividualTotals_emptyIndividualSummaries() {
-        YearlySummary emptySummary = new YearlySummary(2025, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, new HashMap<>());
+        YearlySummary emptySummary = new YearlySummary(2025, 0, 0, 0, 0, 0, 0, 0, 0, 0, new HashMap<>());
         assertTrue(emptySummary.validateIndividualTotals());
     }
 
     @Test
     public void testValidateCashFlow_emptyWithNoActivity() {
-        YearlySummary emptySummary = new YearlySummary(2025, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, new HashMap<>());
+        YearlySummary emptySummary = new YearlySummary(2025, 0, 0, 0, 0, 0, 0, 0, 0, 0, new HashMap<>());
         assertTrue(emptySummary.validateCashFlow());
     }
 

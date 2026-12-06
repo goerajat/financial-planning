@@ -267,6 +267,7 @@ const EntriesTab: React.FC = () => {
                 <td data-label="Description">
                   {fromAggregator && <span className="source-badge" title="Refreshed from the finance aggregator; the next refresh replaces this row">AGG</span>}
                   {entry.description}
+                  {entry.asOf && <span className="muted"> · as of {entry.asOf}</span>}
                 </td>
                 <td data-label="Value">
                   ${entry.value.toLocaleString()}

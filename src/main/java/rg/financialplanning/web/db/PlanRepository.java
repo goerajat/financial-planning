@@ -1,5 +1,6 @@
 package rg.financialplanning.web.db;
 
+import rg.financialplanning.web.dto.EarningsYearDTO;
 import rg.financialplanning.web.dto.FinancialEntryDTO;
 import rg.financialplanning.web.dto.FinancialPlanDTO;
 import rg.financialplanning.web.dto.PersonDTO;
@@ -59,8 +60,20 @@ public class PlanRepository {
                 }
             }
             try (PreparedStatement ps = c.prepareStatement(
+                    "SELECT person_name, year, amount FROM person_earnings WHERE plan_id = ? ORDER BY year")) {
+                ps.setLong(1, planId);
+                try (ResultSet rs = ps.executeQuery()) {
+                    while (rs.next()) {
+                        String who = rs.getString(1);
+                        for (PersonDTO p : plan.getPersons()) {
+                            if (p.getName().equals(who)) p.getEarnings().add(new EarningsYearDTO(rs.getInt(2), rs.getDouble(3)));
+                        }
+                    }
+                }
+            }
+            try (PreparedStatement ps = c.prepareStatement(
                     "SELECT id, person_name, item_type, description, value, start_year, end_year, source, "
-                            + "annual_payment FROM entries WHERE plan_id = ? ORDER BY position")) {
+                            + "annual_payment, as_of FROM entries WHERE plan_id = ? ORDER BY position")) {
                 ps.setLong(1, planId);
                 try (ResultSet rs = ps.executeQuery()) {
                     while (rs.next()) {
@@ -69,6 +82,7 @@ public class PlanRepository {
                         e.setId(rs.getLong(1));
                         e.setSource(rs.getString(8));
                         e.setAnnualPayment(rs.getDouble(9));
+                        e.setAsOf(rs.getString(10));
                         plan.getEntries().add(e);
                     }
                 }
@@ -103,7 +117,7 @@ public class PlanRepository {
     public void save(String name, FinancialPlanDTO plan) {
         db.inTransaction(c -> {
             long planId = ensurePlan(c, name);
-            for (String table : List.of("persons", "entries", "rates", "states_by_year")) {
+            for (String table : List.of("persons", "person_earnings", "entries", "rates", "states_by_year")) {
                 try (PreparedStatement ps = c.prepareStatement("DELETE FROM " + table + " WHERE plan_id = ?")) {
                     ps.setLong(1, planId);
                     ps.executeUpdate();
@@ -130,13 +144,27 @@ public class PlanRepository {
                 ps.executeBatch();
             }
 
+            try (PreparedStatement ps = c.prepareStatement(
+                    "INSERT OR REPLACE INTO person_earnings(plan_id, person_name, year, amount) VALUES (?, ?, ?, ?)")) {
+                for (PersonDTO p : nn(plan.getPersons())) {
+                    for (EarningsYearDTO e : nn(p.getEarnings())) {
+                        ps.setLong(1, planId);
+                        ps.setString(2, p.getName());
+                        ps.setInt(3, e.getYear());
+                        ps.setDouble(4, e.getAmount());
+                        ps.addBatch();
+                    }
+                }
+                ps.executeBatch();
+            }
+
             long nextId = 1;
             for (FinancialEntryDTO e : nn(plan.getEntries())) {
                 if (e.getId() != null && e.getId() >= nextId) nextId = e.getId() + 1;
             }
             try (PreparedStatement ps = c.prepareStatement(
                     "INSERT INTO entries(plan_id, id, position, person_name, item_type, description, value, "
-                            + "start_year, end_year, source, annual_payment) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")) {
+                            + "start_year, end_year, source, annual_payment, as_of) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")) {
                 int pos = 0;
                 for (FinancialEntryDTO e : nn(plan.getEntries())) {
                     long id = e.getId() == null ? nextId++ : e.getId();
@@ -152,6 +180,7 @@ public class PlanRepository {
                     ps.setInt(9, e.getEndYear());
                     ps.setString(10, e.getSource());
                     ps.setDouble(11, e.getAnnualPayment());
+                    ps.setString(12, e.getAsOf());
                     ps.addBatch();
                 }
                 ps.executeBatch();

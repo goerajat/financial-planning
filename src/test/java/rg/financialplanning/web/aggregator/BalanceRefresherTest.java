@@ -70,7 +70,7 @@ public class BalanceRefresherTest {
     @Test
     public void replacesAggregatorRowsAndKeepsHandRows() {
         List<AggregatorBalance> balances = List.of(
-                row(36, "Citibank Online", "Checking ...2540", "CHECKING", "JOHN DOE", "10000"));
+                row(36, "Citibank Online", "Checking ...2222", "CHECKING", "JOHN DOE", "10000"));
 
         RefreshBalancesResponseDTO out = refresher.refresh(plan, balances, cfg, TODAY);
 
@@ -84,7 +84,8 @@ public class BalanceRefresherTest {
         assertEquals("aggregator:36", imported.getSource());
         assertEquals("John", imported.getPersonName());
         assertEquals("CASH", imported.getItemType());
-        assertEquals("Citibank Online Checking ...2540 (as of 2026-11-21)", imported.getDescription());
+        assertEquals("Citibank Online Checking", imported.getDescription());
+        assertEquals("2026-11-21", imported.getAsOf());
         assertEquals(2026, imported.getStartYear());
         assertEquals(2040, imported.getEndYear());
         assertEquals(Long.valueOf(3L), imported.getId());
@@ -202,7 +203,7 @@ public class BalanceRefresherTest {
     @Test
     public void parsesAggregatorPayload() {
         String json = "[{\"accountId\":36,\"institutionId\":6,\"institutionName\":\"Citibank Online\","
-                + "\"accountName\":\"Checking ...2540\",\"accountType\":\"CHECKING\",\"accountHolderNames\":\"JOHN DOE\","
+                + "\"accountName\":\"Checking ...2222\",\"accountType\":\"CHECKING\",\"accountHolderNames\":\"JOHN DOE\","
                 + "\"currentNative\":{\"amount\":\"12.34\",\"currency\":\"USD\"},"
                 + "\"currentReport\":{\"amount\":\"12.34\",\"currency\":\"USD\"},"
                 + "\"available\":null,\"limit\":null,\"capturedAt\":\"2026-11-21T11:32:16.663943400Z\","

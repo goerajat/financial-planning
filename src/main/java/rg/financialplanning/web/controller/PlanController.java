@@ -15,6 +15,10 @@ import rg.financialplanning.web.dto.StateScenarioRequestDTO;
 import rg.financialplanning.web.dto.StateScenarioResponseDTO;
 import rg.financialplanning.web.dto.ScenarioPdfRequestDTO;
 import rg.financialplanning.web.service.FinancialPlanService;
+import rg.financialplanning.web.service.SocialSecurityService;
+import rg.financialplanning.calculator.SsaEarningsParser;
+import rg.financialplanning.web.dto.EarningsYearDTO;
+import rg.financialplanning.web.dto.SocialSecurityReportDTO;
 import rg.financialplanning.web.aggregator.AggregatorException;
 import rg.financialplanning.web.aggregator.BalanceRefreshService;
 import rg.financialplanning.web.dto.RefreshBalancesResponseDTO;
@@ -37,10 +41,13 @@ public class PlanController {
     private final BalanceRefreshService balanceRefreshService;
     private final PlanRepository planRepository;
     private final RefreshHistoryRepository history;
+    private final SocialSecurityService socialSecurity;
 
     public PlanController(FinancialPlanService planService, BalanceRefreshService balanceRefreshService,
-                          PlanRepository planRepository, RefreshHistoryRepository history) {
+                          PlanRepository planRepository, RefreshHistoryRepository history,
+                          SocialSecurityService socialSecurity) {
         this.planService = planService;
+        this.socialSecurity = socialSecurity;
         this.balanceRefreshService = balanceRefreshService;
         this.planRepository = planRepository;
         this.history = history;
@@ -71,9 +78,11 @@ public class PlanController {
     }
 
     @PostMapping("/generate")
-    public ResponseEntity<byte[]> generatePdf(@RequestBody FinancialPlanDTO planData) {
+    public ResponseEntity<byte[]> generatePdf(@RequestBody FinancialPlanDTO planData,
+                                              @RequestParam(value = "dollars", defaultValue = "nominal") String dollars,
+                                              @RequestParam(value = "refresh", defaultValue = "false") boolean refresh) {
         try {
-            byte[] pdfBytes = planService.generatePdf(planData);
+            byte[] pdfBytes = planService.generatePdf(planData, "today".equals(dollars), refresh);
             HttpHeaders headers = new HttpHeaders();
             headers.setContentType(MediaType.APPLICATION_PDF);
             headers.setContentDispositionFormData("attachment", "financial_plan.pdf");
@@ -136,6 +145,25 @@ public class PlanController {
         }
     }
 
+    /** Each person's benefit worked out, and the projection for every combination of claiming ages. */
+    @PostMapping("/social-security")
+    public ResponseEntity<SocialSecurityReportDTO> socialSecurity(@RequestBody FinancialPlanDTO planData) {
+        return ResponseEntity.ok(socialSecurity.report(planData));
+    }
+
+    /** Reads an earnings record pasted or uploaded as text; 400 when no year is found. */
+    @PostMapping(value = "/social-security/parse", consumes = MediaType.TEXT_PLAIN_VALUE)
+    public ResponseEntity<?> parseEarnings(@RequestBody String text) {
+        List<EarningsYearDTO> years = SsaEarningsParser.parse(text).entrySet().stream()
+                .map(e -> new EarningsYearDTO(e.getKey(), e.getValue()))
+                .toList();
+        if (years.isEmpty()) {
+            return ResponseEntity.badRequest().body(Map.of("error",
+                    "No earnings found. Expected one line per year: the year, then the taxed Social Security earnings."));
+        }
+        return ResponseEntity.ok(years);
+    }
+
     @GetMapping("/default-rates")
     public ResponseEntity<List<RateDTO>> getDefaultRates() {
         return ResponseEntity.ok(planService.getDefaultRates());
@@ -181,9 +209,10 @@ public class PlanController {
     }
 
     @PostMapping("/generate-scenario")
-    public ResponseEntity<byte[]> generateScenarioPdf(@RequestBody ScenarioPdfRequestDTO request) {
+    public ResponseEntity<byte[]> generateScenarioPdf(@RequestBody ScenarioPdfRequestDTO request,
+                                                      @RequestParam(value = "refresh", defaultValue = "false") boolean refresh) {
         try {
-            byte[] pdfBytes = planService.generateScenarioPdf(request);
+            byte[] pdfBytes = planService.generateScenarioPdf(request, refresh);
             HttpHeaders headers = new HttpHeaders();
             headers.setContentType(MediaType.APPLICATION_PDF);
             String filename = request.getScenarioName() != null

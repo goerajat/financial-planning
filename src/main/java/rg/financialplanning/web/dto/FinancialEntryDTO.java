@@ -12,6 +12,8 @@ public class FinancialEntryDTO {
     private int startYear;
     private int endYear;
     private String source;
+    /** Aggregator rows: the ISO date the balance was read. */
+    private String asOf;
     /** MORTGAGE only: fixed yearly payment, principal plus interest. */
     private double annualPayment;
 
@@ -39,6 +41,8 @@ public class FinancialEntryDTO {
         );
         dto.setId(id);
         dto.setAnnualPayment(entry.annualPayment());
+        dto.setSource(entry.source());
+        dto.setAsOf(entry.asOf());
         return dto;
     }
 
@@ -49,7 +53,7 @@ public class FinancialEntryDTO {
         } catch (IllegalArgumentException e) {
             type = ItemType.fromString(itemType);
         }
-        return new FinancialEntry(personName, type, description, value, startYear, endYear, annualPayment);
+        return new FinancialEntry(personName, type, description, value, startYear, endYear, annualPayment, source, asOf);
     }
 
     public Long getId() {
@@ -74,6 +78,14 @@ public class FinancialEntryDTO {
 
     public void setItemType(String itemType) {
         this.itemType = itemType;
+    }
+
+    public String getAsOf() {
+        return asOf;
+    }
+
+    public void setAsOf(String asOf) {
+        this.asOf = asOf;
     }
 
     public String getDescription() {

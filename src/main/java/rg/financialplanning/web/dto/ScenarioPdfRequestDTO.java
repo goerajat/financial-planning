@@ -23,6 +23,15 @@ public class ScenarioPdfRequestDTO {
 
     // Optional scenario name for PDF title
     private String scenarioName;
+    private List<HomeMoveDTO> homeMoves;
+
+    public List<HomeMoveDTO> getHomeMoves() {
+        return homeMoves;
+    }
+
+    public void setHomeMoves(List<HomeMoveDTO> homeMoves) {
+        this.homeMoves = homeMoves;
+    }
 
     public ScenarioPdfRequestDTO() {
     }

@@ -4,7 +4,14 @@ import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import org.springframework.stereotype.Service;
 import rg.financialplanning.export.FinancialPlanInputs;
+import rg.financialplanning.life.LifeAssumptions;
+import rg.financialplanning.life.LifePolicy;
+import rg.financialplanning.web.db.LifePolicyRepository;
+import rg.financialplanning.web.dto.LifeSummaryDTO;
 import rg.financialplanning.export.PdfExporter;
+import rg.financialplanning.export.PdfNarrative;
+import rg.financialplanning.web.explain.ExplainPrompt;
+import rg.financialplanning.web.explain.PdfNarrativeService;
 import rg.financialplanning.model.FinancialEntry;
 import rg.financialplanning.model.ItemType;
 import rg.financialplanning.model.Person;
@@ -39,6 +46,8 @@ import rg.financialplanning.strategy.ExpenseManagementStrategy;
 import rg.financialplanning.strategy.RothConversionOptimizationStrategy;
 import rg.financialplanning.strategy.TaxCalculationStrategy;
 import rg.financialplanning.web.dto.StateByYearDTO;
+import rg.financialplanning.model.HomeMove;
+import rg.financialplanning.web.dto.HomeMoveDTO;
 import rg.financialplanning.web.dto.ScenarioPdfRequestDTO;
 import rg.financialplanning.web.dto.YearlySummaryDTO;
 
@@ -53,6 +62,53 @@ public class FinancialPlanService {
 
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
 
+    /** Writes the PDF's narrative pages; absent in tests and when no store is wired, and the PDF then uses the planner's own text. */
+    private PdfNarrativeService narratives;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setNarratives(PdfNarrativeService narratives) {
+        this.narratives = narratives;
+    }
+
+    /** The plan's life policies; absent in tests, and the projection then has no estate figure. */
+    private LifePolicyRepository lifePolicies;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setLifePolicies(LifePolicyRepository lifePolicies) {
+        this.lifePolicies = lifePolicies;
+    }
+
+    public List<LifePolicy> policies() {
+        return lifePolicies == null ? List.of() : lifePolicies.load();
+    }
+
+    /** A processor over the plan's life policies; callers set entries, moves and strategy. */
+    private FinancialDataProcessor newProcessor() {
+        FinancialDataProcessor processor = new FinancialDataProcessor();
+        processor.setLifePolicies(policies());
+        return processor;
+    }
+
+    /** Entries as the engine takes them; a row of a retired type (death benefit, premium) is left out. */
+    static List<FinancialEntry> toEntries(List<FinancialEntryDTO> entries) {
+        List<FinancialEntry> out = new ArrayList<>();
+        if (entries == null) return out;
+        for (FinancialEntryDTO e : entries) {
+            if (ItemType.isRetired(e.getItemType())) continue;
+            out.add(e.toEntry());
+        }
+        return out;
+    }
+
+    /** The projection with its estate figures and the assumptions they rest on, for the Life Insurance tab. */
+    public LifeSummaryDTO lifeSummary(FinancialPlanDTO planData) {
+        YearlySummary[] summaries = project(planData);
+        LifeSummaryDTO out = new LifeSummaryDTO();
+        out.assumptions = LifeAssumptions.lines(policies(), summaries);
+        out.years = Arrays.stream(summaries).map(YearlySummaryDTO::from).collect(Collectors.toList());
+        return out;
+    }
+
     // Default rates for each item type
     private static final Map<ItemType, Double> DEFAULT_RATES = new LinkedHashMap<>();
 
@@ -64,12 +120,10 @@ public class FinancialPlanService {
         DEFAULT_RATES.put(ItemType.ROTH, 6.0);
         DEFAULT_RATES.put(ItemType.CASH, 2.0);
         DEFAULT_RATES.put(ItemType.REAL_ESTATE, 3.0);
-        DEFAULT_RATES.put(ItemType.LIFE_INSURANCE_BENEFIT, 0.0);
         DEFAULT_RATES.put(ItemType.LIFE_INSURANCE_CASH, 4.0);
         DEFAULT_RATES.put(ItemType.SOCIAL_SECURITY_BENEFITS, 2.0);
         DEFAULT_RATES.put(ItemType.ROTH_CONTRIBUTION, 0.0);
         DEFAULT_RATES.put(ItemType.QUALIFIED_CONTRIBUTION, 0.0);
-        DEFAULT_RATES.put(ItemType.LIFE_INSURANCE_CONTRIBUTION, 0.0);
         DEFAULT_RATES.put(ItemType.MORTGAGE, 6.5);
         DEFAULT_RATES.put(ItemType.MORTGAGE_REPAYMENT, 0.0);
         DEFAULT_RATES.put(ItemType.HEALTH_PREMIUM, 5.5);
@@ -88,27 +142,33 @@ public class FinancialPlanService {
 
     /** The plan run year by year with the default strategy, notes included. */
     public YearlySummary[] project(FinancialPlanDTO planData) {
-        List<FinancialEntry> entries = planData.getEntries().stream()
-                .map(FinancialEntryDTO::toEntry)
-                .collect(Collectors.toList());
+        List<FinancialEntry> entries = toEntries(planData.getEntries());
         Map<String, Person> personsByName = planData.getPersons().stream()
-                .map(PersonDTO::toPerson)
+                .map(p -> SocialSecurityRecords.toPerson(p, planData))
                 .collect(Collectors.toMap(Person::name, p -> p, (a, b) -> a));
         Map<ItemType, Double> rates = convertRates(planData.getRates());
 
-        FinancialDataProcessor processor = new FinancialDataProcessor();
+        FinancialDataProcessor processor = newProcessor();
         processor.setEntries(entries);
         return processor.generateYearlySummaries(rates, personsByName);
     }
 
     public byte[] generatePdf(FinancialPlanDTO planData) throws IOException {
+        return generatePdf(planData, false);
+    }
+
+    /** @param todaysDollars draw the charts in first-year dollars instead of nominal */
+    public byte[] generatePdf(FinancialPlanDTO planData, boolean todaysDollars) throws IOException {
+        return generatePdf(planData, todaysDollars, false);
+    }
+
+    /** @param refreshNarrative write the narrative pages again instead of reading the stored text */
+    public byte[] generatePdf(FinancialPlanDTO planData, boolean todaysDollars, boolean refreshNarrative) throws IOException {
         // Convert DTOs to domain models
-        List<FinancialEntry> entries = planData.getEntries().stream()
-                .map(FinancialEntryDTO::toEntry)
-                .collect(Collectors.toList());
+        List<FinancialEntry> entries = toEntries(planData.getEntries());
 
         List<Person> persons = planData.getPersons().stream()
-                .map(PersonDTO::toPerson)
+                .map(p -> SocialSecurityRecords.toPerson(p, planData))
                 .collect(Collectors.toList());
 
         Map<String, Person> personsByName = persons.stream()
@@ -117,20 +177,53 @@ public class FinancialPlanService {
         Map<ItemType, Double> rates = convertRates(planData.getRates());
 
         // Use existing FinancialDataProcessor
-        FinancialDataProcessor processor = new FinancialDataProcessor();
+        FinancialDataProcessor processor = newProcessor();
         processor.setEntries(entries);
         YearlySummary[] summaries = processor.generateYearlySummaries(rates, personsByName);
 
         // Generate PDF to temp file, then read bytes
         Path tempFile = Files.createTempFile("financial_plan_", ".pdf");
         try {
-            FinancialPlanInputs inputs = new FinancialPlanInputs(entries, persons, rates);
-            PdfExporter exporter = new PdfExporter();
-            exporter.exportYearlySummariesToPdf(summaries, inputs, tempFile.toString());
+            FinancialPlanInputs inputs = new FinancialPlanInputs(entries, persons, rates, policies());
+            PdfExporter exporter = new PdfExporter().todaysDollars(todaysDollars);
+            PdfNarrative narrative = narrative(planData, summaries, todaysDollars ? rates.getOrDefault(ItemType.EXPENSE, 0.0) : 0.0,
+                    null, refreshNarrative);
+            exporter.exportYearlySummariesToPdf(summaries, inputs, tempFile, narrative);
             return Files.readAllBytes(tempFile);
         } finally {
             Files.deleteIfExists(tempFile);
         }
+    }
+
+    private PdfNarrative narrative(FinancialPlanDTO planData, YearlySummary[] summaries, double deflateRate, String scenario,
+                                   boolean refresh) {
+        if (narratives == null) return null;
+        try {
+            return narratives.narrative(planData, summaries, deflateRate, scenario, refresh);
+        } catch (RuntimeException e) {
+            return null;
+        }
+    }
+
+    /** One line naming what a scenario changes, for the prompt; null for the plain plan. */
+    static String scenarioLine(ScenarioPdfRequestDTO r) {
+        List<String> parts = new ArrayList<>();
+        if (r.getScenarioName() != null && !r.getScenarioName().isBlank()) parts.add("named \"" + r.getScenarioName().trim() + "\"");
+        if (r.getRothConversionThreshold() != null) {
+            parts.add(r.getRothConversionThreshold() <= 0 ? "no Roth conversions at all"
+                    : "Roth conversions up to a taxable income of " + rg.financialplanning.export.PlanCharts.money(r.getRothConversionThreshold()));
+        }
+        if (r.getRateType() != null && r.getRateValue() != null) {
+            parts.add("the " + r.getRateType().toLowerCase(Locale.ROOT).replace('_', ' ') + " rate set to " + r.getRateValue() + "% a year");
+        }
+        if (r.getScenarioStatesByYear() != null && !r.getScenarioStatesByYear().isEmpty()) {
+            parts.add("state of residence " + ExplainPrompt.stateSpans(r.getScenarioStatesByYear()));
+        }
+        if (r.getHomeMoves() != null && !r.getHomeMoves().isEmpty()) {
+            parts.add(r.getHomeMoves().size() == 1 ? "the home sold and another bought on the move"
+                    : r.getHomeMoves().size() + " home sales and purchases on the moves");
+        }
+        return parts.isEmpty() ? null : "This report is a scenario " + String.join("; ", parts) + ".";
     }
 
     /**
@@ -141,15 +234,17 @@ public class FinancialPlanService {
      * - State configuration override for state scenarios
      */
     public byte[] generateScenarioPdf(ScenarioPdfRequestDTO request) throws IOException {
+        return generateScenarioPdf(request, false);
+    }
+
+    public byte[] generateScenarioPdf(ScenarioPdfRequestDTO request, boolean refreshNarrative) throws IOException {
         FinancialPlanDTO planData = request.getPlanData();
 
         // Convert DTOs to domain models
-        List<FinancialEntry> entries = planData.getEntries().stream()
-                .map(FinancialEntryDTO::toEntry)
-                .collect(Collectors.toList());
+        List<FinancialEntry> entries = toEntries(planData.getEntries());
 
         List<Person> persons = planData.getPersons().stream()
-                .map(PersonDTO::toPerson)
+                .map(p -> SocialSecurityRecords.toPerson(p, planData))
                 .collect(Collectors.toList());
 
         Map<String, Person> personsByName = persons.stream()
@@ -179,8 +274,9 @@ public class FinancialPlanService {
         }
 
         // Create the appropriate tax optimization strategy
-        FinancialDataProcessor processor = new FinancialDataProcessor();
+        FinancialDataProcessor processor = newProcessor();
         processor.setEntries(entries);
+        processor.setHomeMoves(toHomeMoves(request.getHomeMoves(), statesByYear));
 
         if (request.getRothConversionThreshold() != null) {
             // Roth comparison scenario with specific threshold
@@ -212,9 +308,10 @@ public class FinancialPlanService {
         // Generate PDF to temp file, then read bytes
         Path tempFile = Files.createTempFile("financial_plan_scenario_", ".pdf");
         try {
-            FinancialPlanInputs inputs = new FinancialPlanInputs(entries, persons, rates);
+            FinancialPlanInputs inputs = new FinancialPlanInputs(entries, persons, rates, policies());
             PdfExporter exporter = new PdfExporter();
-            exporter.exportYearlySummariesToPdf(summaries, inputs, tempFile.toString());
+            PdfNarrative narrative = narrative(planData, summaries, 0.0, scenarioLine(request), refreshNarrative);
+            exporter.exportYearlySummariesToPdf(summaries, inputs, tempFile, narrative);
             return Files.readAllBytes(tempFile);
         } finally {
             Files.deleteIfExists(tempFile);
@@ -302,6 +399,7 @@ public class FinancialPlanService {
                     d.setSocialSecurityClaimAge(p.getSocialSecurityClaimAge());
                     d.setPreMedicarePremiumMonthly(p.getPreMedicarePremiumMonthly());
                     d.setMedicarePlanPremiumMonthly(p.getMedicarePlanPremiumMonthly());
+                    d.setEarnings(p.getEarnings());
                     return d;
                 })
                 .collect(Collectors.toList());
@@ -344,6 +442,7 @@ public class FinancialPlanService {
                         d.setSocialSecurityClaimAge(p.getSocialSecurityClaimAge());
                         d.setPreMedicarePremiumMonthly(p.getPreMedicarePremiumMonthly());
                         d.setMedicarePlanPremiumMonthly(p.getMedicarePlanPremiumMonthly());
+                        d.setEarnings(p.getEarnings());
                         return d;
                     })
                     .collect(Collectors.toList());
@@ -355,6 +454,7 @@ public class FinancialPlanService {
             List<FinancialEntryDTO> entries = new ArrayList<>();
             long id = 1;
             for (SaveData.EntryData e : saveData.getEntries()) {
+                if (ItemType.isRetired(e.getItemType())) continue;
                 FinancialEntryDTO entryDTO = new FinancialEntryDTO(
                         e.getPersonName(),
                         e.getItemType(),
@@ -372,7 +472,9 @@ public class FinancialPlanService {
 
         // Convert rates
         if (saveData.getRates() != null) {
-            dto.setRates(new HashMap<>(saveData.getRates()));
+            Map<String, Double> rates = new HashMap<>(saveData.getRates());
+            rates.keySet().removeIf(ItemType::isRetired);
+            dto.setRates(rates);
         }
 
         if (saveData.getStatesByYear() != null) {
@@ -420,12 +522,10 @@ public class FinancialPlanService {
         }
 
         // Convert DTOs to domain models
-        List<FinancialEntry> entries = planData.getEntries().stream()
-                .map(FinancialEntryDTO::toEntry)
-                .collect(Collectors.toList());
+        List<FinancialEntry> entries = toEntries(planData.getEntries());
 
         List<Person> persons = planData.getPersons().stream()
-                .map(PersonDTO::toPerson)
+                .map(p -> SocialSecurityRecords.toPerson(p, planData))
                 .collect(Collectors.toList());
 
         Map<String, Person> personsByName = persons.stream()
@@ -434,7 +534,7 @@ public class FinancialPlanService {
         Map<ItemType, Double> baseRates = convertRates(planData.getRates());
 
         // Setup processor to find year range
-        FinancialDataProcessor processor = new FinancialDataProcessor();
+        FinancialDataProcessor processor = newProcessor();
         processor.setEntries(entries);
 
         int firstDataYear = processor.getEarliestStartYear();
@@ -518,12 +618,10 @@ public class FinancialPlanService {
         }
 
         // Convert DTOs to domain models
-        List<FinancialEntry> entries = planData.getEntries().stream()
-                .map(FinancialEntryDTO::toEntry)
-                .collect(Collectors.toList());
+        List<FinancialEntry> entries = toEntries(planData.getEntries());
 
         List<Person> persons = planData.getPersons().stream()
-                .map(PersonDTO::toPerson)
+                .map(p -> SocialSecurityRecords.toPerson(p, planData))
                 .collect(Collectors.toList());
 
         Map<String, Person> personsByName = persons.stream()
@@ -532,7 +630,7 @@ public class FinancialPlanService {
         Map<ItemType, Double> rates = convertRates(planData.getRates());
 
         // Setup processor to find year range
-        FinancialDataProcessor processor = new FinancialDataProcessor();
+        FinancialDataProcessor processor = newProcessor();
         processor.setEntries(entries);
 
         int firstDataYear = processor.getEarliestStartYear();
@@ -562,7 +660,7 @@ public class FinancialPlanService {
         List<StateByYear> statesByYear = convertStatesByYear(planData.getStatesByYear());
 
         // Generate baseline summaries (no conversion)
-        FinancialDataProcessor baselineProcessor = new FinancialDataProcessor();
+        FinancialDataProcessor baselineProcessor = newProcessor();
         baselineProcessor.setEntries(entries);
         baselineProcessor.setTaxOptimizationStrategy(
                 new CompositeTaxOptimizationStrategy(
@@ -617,7 +715,7 @@ public class FinancialPlanService {
         if (precomputedSummaries != null) {
             summaries = precomputedSummaries;
         } else {
-            FinancialDataProcessor processor = new FinancialDataProcessor();
+            FinancialDataProcessor processor = newProcessor();
             processor.setEntries(entries);
             processor.setTaxOptimizationStrategy(
                     new CompositeTaxOptimizationStrategy(filingStatus, statesByYear, bracketThreshold)
@@ -687,12 +785,10 @@ public class FinancialPlanService {
         }
 
         // Convert DTOs to domain models
-        List<FinancialEntry> entries = planData.getEntries().stream()
-                .map(FinancialEntryDTO::toEntry)
-                .collect(Collectors.toList());
+        List<FinancialEntry> entries = toEntries(planData.getEntries());
 
         List<Person> persons = planData.getPersons().stream()
-                .map(PersonDTO::toPerson)
+                .map(p -> SocialSecurityRecords.toPerson(p, planData))
                 .collect(Collectors.toList());
 
         Map<String, Person> personsByName = persons.stream()
@@ -701,7 +797,7 @@ public class FinancialPlanService {
         Map<ItemType, Double> rates = convertRates(planData.getRates());
 
         // Setup processor to find year range
-        FinancialDataProcessor processor = new FinancialDataProcessor();
+        FinancialDataProcessor processor = newProcessor();
         processor.setEntries(entries);
 
         int firstDataYear = processor.getEarliestStartYear();
@@ -720,11 +816,12 @@ public class FinancialPlanService {
         StateScenarioDTO baselineScenario = scenarios.get(0);
         List<StateByYear> baselineStatesByYear = convertStatesByYear(baselineScenario.getStatesByYear());
 
-        FinancialDataProcessor baselineProcessor = new FinancialDataProcessor();
+        FinancialDataProcessor baselineProcessor = newProcessor();
         baselineProcessor.setEntries(entries);
         baselineProcessor.setTaxOptimizationStrategy(
                 new CompositeTaxOptimizationStrategy(filingStatus, baselineStatesByYear)
         );
+        baselineProcessor.setHomeMoves(toHomeMoves(baselineScenario.getHomeMoves(), baselineStatesByYear));
         YearlySummary[] baselineSummaries = baselineProcessor.generateYearlySummaries(rates, personsByName);
 
         // Build rows for each scenario
@@ -737,6 +834,7 @@ public class FinancialPlanService {
             rows.add(buildStateScenarioRow(
                     scenario.getName(),
                     scenarioStatesByYear,
+                    toHomeMoves(scenario.getHomeMoves(), scenarioStatesByYear),
                     entries,
                     rates,
                     personsByName,
@@ -755,9 +853,17 @@ public class FinancialPlanService {
         return response;
     }
 
+    /** The engine's events for a scenario's home moves; an empty list when it has none. */
+    static List<HomeMove> toHomeMoves(List<HomeMoveDTO> moves, List<StateByYear> statesByYear) {
+        List<HomeMove> out = new ArrayList<>();
+        if (moves != null) for (HomeMoveDTO m : moves) if (m != null && m.getYear() > 0) out.add(m.toHomeMove(statesByYear));
+        return out;
+    }
+
     private StateScenarioRowDTO buildStateScenarioRow(
             String scenarioName,
             List<StateByYear> statesByYear,
+            List<HomeMove> homeMoves,
             List<FinancialEntry> entries,
             Map<ItemType, Double> rates,
             Map<String, Person> personsByName,
@@ -771,8 +877,9 @@ public class FinancialPlanService {
         if (precomputedSummaries != null) {
             summaries = precomputedSummaries;
         } else {
-            FinancialDataProcessor processor = new FinancialDataProcessor();
+            FinancialDataProcessor processor = newProcessor();
             processor.setEntries(entries);
+            processor.setHomeMoves(homeMoves);
             processor.setTaxOptimizationStrategy(
                     new CompositeTaxOptimizationStrategy(filingStatus, statesByYear)
             );
@@ -801,9 +908,9 @@ public class FinancialPlanService {
                 double cumulativeStateTaxes = 0;
                 double baselineCumulativeStateTaxes = 0;
                 for (int i = 0; i <= index; i++) {
-                    cumulativeTaxes += summaries[i].federalIncomeTax() + summaries[i].stateIncomeTax();
-                    cumulativeStateTaxes += summaries[i].stateIncomeTax();
-                    baselineCumulativeStateTaxes += baselineSummaries[i].stateIncomeTax();
+                    cumulativeTaxes += summaries[i].totalTaxes();
+                    cumulativeStateTaxes += summaries[i].stateTaxes();
+                    baselineCumulativeStateTaxes += baselineSummaries[i].stateTaxes();
                 }
 
                 // State tax savings = baseline state taxes - this scenario's state taxes
@@ -832,7 +939,13 @@ public class FinancialPlanService {
         // Generate scenario description from states
         String description = generateStateScenarioDescription(statesByYear);
 
-        return new StateScenarioRowDTO(scenarioName, description, cells);
+        StateScenarioRowDTO row = new StateScenarioRowDTO(scenarioName, description, cells);
+        List<String> moveNotes = new ArrayList<>();
+        for (YearlySummary y : summaries) {
+            for (String n : y.notes()) if (n.startsWith("Home sold")) moveNotes.add(y.year() + ": " + n);
+        }
+        row.setHomeMoveNotes(moveNotes);
+        return row;
     }
 
     private String generateStateScenarioDescription(List<StateByYear> statesByYear) {

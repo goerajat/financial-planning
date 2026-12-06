@@ -2,6 +2,10 @@ package rg.financialplanning.web.dto;
 
 import rg.financialplanning.model.Person;
 import java.time.Year;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
 
 public class PersonDTO {
     private String name;
@@ -12,6 +16,8 @@ public class PersonDTO {
     private int socialSecurityClaimAge;
     private double preMedicarePremiumMonthly;
     private double medicarePlanPremiumMonthly;
+    /** Social Security earnings record from SSA; when present it replaces socialSecurityFraMonthly. */
+    private List<EarningsYearDTO> earnings = new ArrayList<>();
 
     public PersonDTO() {
     }
@@ -37,8 +43,37 @@ public class PersonDTO {
     }
 
     public Person toPerson() {
-        return new Person(name, yearOfBirth, selfEmployed, socialSecurityFraMonthly, socialSecurityClaimAge,
+        return toPerson(socialSecurityFraMonthly);
+    }
+
+    /** The person with the given benefit at full retirement age in place of the stored one. */
+    public Person toPerson(double fraMonthly) {
+        return new Person(name, yearOfBirth, selfEmployed, fraMonthly, socialSecurityClaimAge,
                 preMedicarePremiumMonthly, medicarePlanPremiumMonthly);
+    }
+
+    public List<EarningsYearDTO> getEarnings() {
+        return earnings;
+    }
+
+    public void setEarnings(List<EarningsYearDTO> earnings) {
+        this.earnings = earnings == null ? new ArrayList<>() : earnings;
+    }
+
+    public boolean hasEarningsRecord() {
+        return earnings != null && !earnings.isEmpty();
+    }
+
+    /** The record as year to amount. */
+    public Map<Integer, Double> earningsByYear() {
+        Map<Integer, Double> out = new TreeMap<>();
+        if (earnings != null) for (EarningsYearDTO e : earnings) out.put(e.getYear(), e.getAmount());
+        return out;
+    }
+
+    /** Whether this person has a benefit of their own: an earnings record or a statement figure. */
+    public boolean hasOwnBenefit() {
+        return hasEarningsRecord() || socialSecurityFraMonthly > 0;
     }
 
     public double getSocialSecurityFraMonthly() {
